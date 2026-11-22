@@ -41,7 +41,7 @@ export function OwnerDashboard() {
       </span>
       <div className="section-heading">
         <h1>Owner dashboard</h1>
-        <Link className="button secondary" href="/owner/register/">
+        <Link className="button secondary" href="/owner/register/?demo=1">
           <Plus size={16} />
           Register a business
         </Link>

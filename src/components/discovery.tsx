@@ -6,12 +6,19 @@ import { categories } from "@/lib/types";
 import { allBusinesses, useDemo } from "@/lib/demo-store";
 import { BusinessCard } from "./business-card";
 import { EmptyState, DemoNote } from "./ui";
+import { useDirectory } from "./live/use-queue";
+import { liveConfigured } from "@/lib/supabase/client";
+import { LoadProblem } from "./live/queue-ui";
+import { listing } from "./live/listing";
 export function Discovery() {
   const state = useDemo(),
     params = useSearchParams(),
     router = useRouter(),
     path = usePathname();
   const category = params.get("category") || "";
+  const directory = useDirectory();
+  const [examples, setExamples] = useState(false);
+  const live = liveConfigured && !examples;
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState(false);
   const [module, setModule] = useState("");
@@ -21,7 +28,9 @@ export function Discovery() {
       { scroll: false },
     );
   }
-  const results = allBusinesses(state).filter(
+  const results = (
+    live ? (directory.data ?? []).map(listing) : allBusinesses(state)
+  ).filter(
     (b) =>
       (!category || b.category === category) &&
       (!saved || state.saved.includes(b.id)) &&
@@ -39,8 +48,26 @@ export function Discovery() {
       </span>
       <h1>Discover businesses</h1>
       <p className="lead">
-        Find a service, explore a neighborhood, or check a sample wait time.
+        Find a service, explore a neighborhood, or check a queue.
       </p>
+      {liveConfigured && (
+        <div className="tabs wide">
+          <button
+            className={live ? "active" : ""}
+            aria-pressed={live}
+            onClick={() => setExamples(false)}
+          >
+            Registered businesses
+          </button>
+          <button
+            className={!live ? "active" : ""}
+            aria-pressed={!live}
+            onClick={() => setExamples(true)}
+          >
+            Sample listings
+          </button>
+        </div>
+      )}
       <div className="filters">
         <label className="search-field">
           <Search size={19} />
@@ -86,7 +113,11 @@ export function Discovery() {
         {results.length} {results.length === 1 ? "business" : "businesses"}
         {category ? " · " + category : ""}
       </div>
-      {results.length ? (
+      {live && directory.error ? (
+        <LoadProblem message={directory.error} retry={directory.refresh} />
+      ) : live && !directory.data ? (
+        <p role="status">Loading businesses…</p>
+      ) : results.length ? (
         <div className="cards">
           {results.map((b) => (
             <BusinessCard key={b.id} business={b} />
@@ -108,9 +139,11 @@ export function Discovery() {
           </button>
         </EmptyState>
       )}
-      <DemoNote>
-        Listings, ratings, and wait estimates are sample data.
-      </DemoNote>
+      {!live && (
+        <DemoNote>
+          Listings, ratings, and wait estimates are sample data.
+        </DemoNote>
+      )}
     </div>
   );
 }

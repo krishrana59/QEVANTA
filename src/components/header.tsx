@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { FlaskConical, Store, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Brand } from "./brand";
+import { liveConfigured } from "@/lib/supabase/client";
 export function DemoBadge() {
   return (
     <span className="demo-badge">
@@ -43,7 +44,7 @@ export function Header() {
           ))}
         </nav>
         <div className="header-actions">
-          <DemoBadge />
+          {!liveConfigured && <DemoBadge />}
           <Link
             className="owner-link"
             aria-label="For business"

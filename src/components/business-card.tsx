@@ -26,7 +26,11 @@ export function BusinessCard({ business: b }: { business: Business }) {
         <Link href={businessHref(b)} aria-label={"View " + b.name}>
           <Image
             src={b.image}
-            alt={b.category + " interior at " + b.name}
+            alt={
+              b.source === "live"
+                ? b.category + " illustrative photo"
+                : b.category + " interior at " + b.name
+            }
             width={960}
             height={600}
           />
@@ -35,17 +39,23 @@ export function BusinessCard({ business: b }: { business: Business }) {
           className={"module-chip " + (queue ? "green-chip" : "purple-chip")}
         >
           {queue ? <Clock3 size={13} /> : <PackageCheck size={13} />}{" "}
-          {queue ? "Queue enabled" : "Order tracking"}
+          {b.source === "live"
+            ? "Queue " + b.queueState
+            : queue
+              ? "Queue enabled"
+              : "Order tracking"}
         </span>
         <SaveButton business={b} />
       </div>
       <div className="card-body">
         <div className="card-kicker">
           {b.category}
-          <span className="rating">
-            <Star size={14} fill="currentColor" />
-            {b.rating}
-          </span>
+          {b.rating && (
+            <span className="rating">
+              <Star size={14} fill="currentColor" />
+              {b.rating}
+            </span>
+          )}
         </div>
         <h3>
           <Link href={businessHref(b)}>{b.name}</Link>
@@ -55,7 +65,9 @@ export function BusinessCard({ business: b }: { business: Business }) {
           {b.area}, Bengaluru
         </p>
         <div className="card-bottom">
-          {queue ? (
+          {b.source === "live" ? (
+            <Link href={businessHref(b)}>View live queue</Link>
+          ) : queue ? (
             <>
               <Clock3 size={15} />
               <strong>~{b.wait} min</strong> estimated wait

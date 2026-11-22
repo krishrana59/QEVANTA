@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Store, ChevronLeft, Check } from "lucide-react";
@@ -7,7 +7,12 @@ import { businesses, money } from "@/lib/catalog";
 import { registerBusiness } from "@/lib/demo-store";
 import { categories, type Category, type Module } from "@/lib/types";
 import { DemoNote } from "./ui";
-export function Onboarding() {
+import { PhoneAccess, useQueueSession } from "./live/session";
+import { command } from "@/lib/supabase/client";
+export function Onboarding({ live = false }: { live?: boolean }) {
+  const { user } = useQueueSession();
+  const [busy, setBusy] = useState(false);
+  const registrationKey = useRef<string | null>(null);
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
@@ -34,6 +39,27 @@ export function Onboarding() {
       return;
     }
     const id = crypto.randomUUID();
+    if (live) {
+      if (!user || busy) return;
+      setBusy(true);
+      try {
+        registrationKey.current ??= crypto.randomUUID();
+        const shop = await command("register_queue_business", {
+          shop_name: name.trim(),
+          area_name: area.trim(),
+          category_name: category,
+          service_name: service.trim(),
+          service_minutes: Number(duration),
+          service_price: Number(price),
+          registration_key: registrationKey.current,
+        });
+        router.push("/owner/?business=" + shop);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Registration failed.");
+        setBusy(false);
+      }
+      return;
+    }
     await registerBusiness({
       id,
       name: name.trim(),
@@ -60,7 +86,7 @@ export function Onboarding() {
         },
       ],
     });
-    router.push("/owner/?business=" + id);
+    router.push("/owner/?demo=1&business=" + id);
   }
   return (
     <div className="container page narrow">
@@ -73,7 +99,12 @@ export function Onboarding() {
         BUSINESS ONBOARDING
       </span>
       <h1>Register your business</h1>
-      <p className="lead">Build a local demo workspace for your services.</p>
+      <p className="lead">
+        {live
+          ? "Register your shop and set up its first queue service."
+          : "Build a local demo workspace for your services."}
+      </p>
+      {live && <PhoneAccess />}
       <ol className="stepper">
         {["Business details", "Services", "Review"].map((text, i) => (
           <li
@@ -127,25 +158,27 @@ export function Onboarding() {
           </>
         ) : step === 1 ? (
           <>
-            <fieldset>
-              <legend>Service modules</legend>
-              {(["queue", "orders"] as const).map((m) => (
-                <label className="checkbox" key={m}>
-                  <input
-                    type="checkbox"
-                    checked={modules.includes(m)}
-                    onChange={() =>
-                      setModules(
-                        modules.includes(m)
-                          ? modules.filter((v) => v !== m)
-                          : [...modules, m],
-                      )
-                    }
-                  />
-                  {m === "queue" ? "Remote queue" : "Service orders"}
-                </label>
-              ))}
-            </fieldset>
+            {!live && (
+              <fieldset>
+                <legend>Service modules</legend>
+                {(["queue", "orders"] as const).map((m) => (
+                  <label className="checkbox" key={m}>
+                    <input
+                      type="checkbox"
+                      checked={modules.includes(m)}
+                      onChange={() =>
+                        setModules(
+                          modules.includes(m)
+                            ? modules.filter((v) => v !== m)
+                            : [...modules, m],
+                        )
+                      }
+                    />
+                    {m === "queue" ? "Remote queue" : "Service orders"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label>
               First service name
               <input
@@ -231,15 +264,32 @@ export function Onboarding() {
               Back
             </button>
           )}
-          <button className="button primary" type="submit">
-            {step === 2 ? "Create demo workspace" : "Continue"}
+          <button
+            className="button primary"
+            type="submit"
+            disabled={busy || (live && step === 2 && !user)}
+          >
+            {busy
+              ? "Creating…"
+              : step === 2
+                ? live
+                  ? "Register business"
+                  : "Create demo workspace"
+                : "Continue"}
           </button>
         </div>
       </form>
-      <DemoNote>
-        Use sample details. Registration creates a workspace on this device
-        only. Phone verification is deferred.
-      </DemoNote>
+      {live ? (
+        <p className="meta">
+          Your queue starts closed. Set hours and capacity in the owner
+          dashboard before opening it.
+        </p>
+      ) : (
+        <DemoNote>
+          Use sample details. Registration creates a workspace on this device
+          only. Phone verification is deferred.
+        </DemoNote>
+      )}
     </div>
   );
 }

@@ -126,7 +126,7 @@ export function BusinessDetail({ business: b }: { business: Business }) {
                 {module === "queue"
                   ? "Your demo ticket is active"
                   : "Demo order created"}
-                <Link href="/activity/">View my activity</Link>
+                <Link href="/activity/?demo=1">View my activity</Link>
               </div>
             </div>
           ) : (

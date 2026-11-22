@@ -1,4 +1,4 @@
-/** Read only public configuration. Installing an adapter is a separate integration step. */
+/** Build-time public configuration for the static client. */
 export function getSupabasePublicConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;

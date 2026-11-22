@@ -212,6 +212,7 @@ export const initialState: DemoState = {
   ],
 };
 export function businessHref(b: Business) {
+  if (b.source === "live") return "/queue/?shop=" + encodeURIComponent(b.id);
   return catalog.find(b.id)
     ? "/businesses/" + b.id + "/"
     : "/businesses/local/?id=" + encodeURIComponent(b.id);

@@ -17,6 +17,8 @@ export interface Service {
   minutes: number;
 }
 export interface Business {
+  source?: "live";
+  queueState?: "open" | "paused" | "closed";
   id: string;
   name: string;
   category: Category;

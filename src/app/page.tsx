@@ -15,7 +15,10 @@ import { businesses } from "@/lib/catalog";
 import { categories } from "@/lib/types";
 import { CategoryIcon } from "@/components/category";
 import { BusinessCard } from "@/components/business-card";
+import { LiveFeatured } from "@/components/live/featured";
+import { getSupabasePublicConfig } from "@/lib/supabase/config";
 export default function Home() {
+  const live = Boolean(getSupabasePublicConfig());
   return (
     <>
       <section className="hero">
@@ -115,14 +118,20 @@ export default function Home() {
               View all businesses <ChevronRight size={16} />
             </Link>
           </div>
-          <div className="cards">
-            {businesses.slice(0, 3).map((b) => (
-              <BusinessCard key={b.id} business={b} />
-            ))}
-          </div>
-          <p className="sample-caption">
-            Illustrative listings and wait times for Bengaluru.
-          </p>
+          {live ? (
+            <LiveFeatured />
+          ) : (
+            <>
+              <div className="cards">
+                {businesses.slice(0, 3).map((b) => (
+                  <BusinessCard key={b.id} business={b} />
+                ))}
+              </div>
+              <p className="sample-caption">
+                Illustrative listings and wait times for Bengaluru.
+              </p>
+            </>
+          )}
         </section>
         <section id="how-it-works" className="how-section">
           <h2>How QueueLess works</h2>
@@ -152,8 +161,10 @@ export default function Home() {
             ))}
           </div>
           <p className="sample-caption">
-            <Clock3 size={14} /> Demo activity stays on this device. Bookings
-            and notifications are simulated.
+            <Clock3 size={14} />{" "}
+            {live
+              ? "Queue estimates update as services progress."
+              : "Demo activity stays on this device. Bookings and notifications are simulated."}
           </p>
         </section>
       </div>
