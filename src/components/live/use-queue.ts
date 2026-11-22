@@ -8,10 +8,11 @@ import {
 } from "@/lib/supabase/client";
 import { useQueueSession } from "./session";
 type Result<T> = { key: string; data: T; received: number };
-function useResource<T>(
+export function useResource<T>(
   resource: string,
   shop: string | null,
   load: () => Promise<T>,
+  watchQueue = true,
 ) {
   const { user, ready } = useQueueSession();
   const key = resource + ":" + (user?.id ?? "public");
@@ -57,23 +58,25 @@ function useResource<T>(
     };
     void read();
     const client = supabase();
-    const channel = client
-      .channel("queue-" + crypto.randomUUID())
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "queues",
-          ...(shop ? { filter: "business_id=eq." + shop } : {}),
-        },
-        () => void read(),
-      )
-      .subscribe((status) => {
-        if (!active) return;
-        setStream({ key, online: status === "SUBSCRIBED" });
-        if (status === "SUBSCRIBED") void read();
-      });
+    const channel = watchQueue
+      ? client
+          .channel("queue-" + crypto.randomUUID())
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "queues",
+              ...(shop ? { filter: "business_id=eq." + shop } : {}),
+            },
+            () => void read(),
+          )
+          .subscribe((status) => {
+            if (!active) return;
+            setStream({ key, online: status === "SUBSCRIBED" });
+            if (status === "SUBSCRIBED") void read();
+          })
+      : null;
     const timer = window.setInterval(() => {
       if (!document.hidden) void read();
     }, 30000);
@@ -85,9 +88,9 @@ function useResource<T>(
       clearInterval(timer);
       window.removeEventListener("online", read);
       document.removeEventListener("visibilitychange", read);
-      void client.removeChannel(channel);
+      if (channel) void client.removeChannel(channel);
     };
-  }, [key, load, ready, shop]);
+  }, [key, load, ready, shop, watchQueue]);
   return {
     data: value?.key === key ? value.data : null,
     received: value?.received ?? 0,

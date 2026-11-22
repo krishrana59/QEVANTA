@@ -2,6 +2,35 @@
 
 QueueLess is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 adds persistent, phone-verified queues on Supabase. The Phase 1 example catalog, saved listings, simulated service orders, local workspaces, and offline fallback are still available.
 
+Phase 3 adds live service orders for tailoring, motorcycle repair, appliance repair (including gas stoves), and other service businesses. Owners manage them at `/owner/orders/`. Customers track orders across businesses at `/orders/` using their verified phone number.
+
+## Enable service orders
+
+Phase 3 uses the same public Supabase URL, publishable key, and phone OTP configuration as Phase 2. There are **no new environment variables**. Apply the three `20261122...` migrations in order and rebuild the application. Keep `queue_private` outside the Data API's exposed schemas.
+
+| Migration | What it adds |
+| --- | --- |
+| `202611220001_service_orders.sql` | Private order storage, four order categories, immutable workflow versions and stages, item details, status and promise history, notes, retry receipts, and notification outbox |
+| `202611220002_order_commands.sql` | Authorized registration, configuration, order mutations, atomic notification events, and overdue scanning |
+| `202611220003_order_reads.sql` | Scoped workspace, search, analytics, and order detail RPCs |
+
+The upgrade maps existing Boutique and Tailor businesses to one **Boutique & Tailoring** order category. It retains their existing business IDs, queue categories, tokens, services, and owner relationships. Service-only businesses can register from order management without opening a queue. Device-local Phase 1 demo records stay in demo storage.
+
+**Overdue scheduling.** Enable Supabase Cron (`pg_cron`) before applying the command migration to install the minute-by-minute scan automatically. If enabling it later, run the following once as the database administrator. An external scheduler with private database access can instead invoke `select queue_private.enqueue_due_order_delays()` every minute. The scanner locks batches of up to 500 orders and deduplicates events per promised deadline. Overdue badges also calculate directly from database time on each read.
+
+```sql
+select cron.schedule('queueless-overdue-orders', '* * * * *',
+  'select queue_private.enqueue_due_order_delays()');
+```
+
+Verify that this job appears in the project's Cron dashboard. [Supabase Cron setup](https://supabase.com/docs/guides/cron/quickstart)
+
+**Order operations.** Use **Settings & workflow** to set the public contact, pickup instructions, operating timezone, and stages. The penultimate stage means ready for pickup and the final stage records actual completion. Each order keeps the workflow version it started with. Owners can advance one stage or move directly to ready. The timeline distinguishes bypassed stages from completed ones.
+
+Prices and advances are recorded in integer paise. The database calculates the balance. Completion promises use the shop timezone captured on creation. A date without a time is due at the end of that local day. Original and revised promises remain visible. A working order past its deadline is overdue; ready orders await pickup and completed orders retain an actual completion timestamp. Order screens refresh after writes, on return to the tab, and every 30 seconds while visible.
+
+**Privacy and notifications.** Owner searches run inside the selected business. Customer reads require an OTP session and a confirmed Auth phone matching the order fingerprint. Private notes and contact phone fields are excluded from customer responses. Business contact and pickup instructions are customer-visible. Outbox entries for creation, promise changes, delays, pickup readiness, and completion are committed with their originating change. The Phase 4 sender can consume pending rows; delivery processing is not enabled. A sent state requires a provider reference and confirmation timestamp.
+
 ## Run locally
 
 Use Node.js 22 or newer and npm. Install dependencies with `npm ci`, start `npm run dev`, and open [localhost:3000](http://localhost:3000). Without a Supabase configuration the app opens the labeled demo. Real token issuance requires the setup below.
@@ -71,6 +100,8 @@ npm run build
 The tests start a disposable PostgreSQL cluster on loopback, install an Auth role/claims fixture, and apply the actual migrations. Independent connections exercise concurrent admissions, duplicate phones, retries, capacity, transitions, grace periods, tenant isolation, and access control. Deterministic estimate tests cover parallel providers, elapsed service, paused queues, and removal of skipped work. Run the test suite as a regular OS user. The embedded database binaries are development dependencies. The suite does not send SMS or require a production database.
 
 For the live deployment acceptance check, verify a real SMS code and keep the same queue open on two independent devices. Confirm that owner actions update the customer page and that refresh restores the active token. Production builds export `out/` for static hosting with directory indexes. The service worker supplies an offline fallback. Queue mutations require connectivity.
+
+The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. The outbox event should remain pending.
 
 ## Phase 1 demo
 

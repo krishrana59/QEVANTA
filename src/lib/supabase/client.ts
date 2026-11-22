@@ -2,7 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { getSupabasePublicConfig } from "./config";
 import { directorySchema, snapshotSchema } from "../queue/model";
-type CommandArgs = {
+import type { OrderCommands, OrderFilters } from "../orders/model";
+type CommandArgs = OrderCommands & {
   register_queue_business: {
     shop_name: string;
     area_name: string;
@@ -57,13 +58,28 @@ type Database = {
       [K in keyof CommandArgs]: RpcSpec<
         CommandArgs[K],
         K extends
-          "register_queue_business" | "save_queue_service" | "join_queue"
+          | "register_queue_business"
+          | "save_queue_service"
+          | "join_queue"
+          | "register_order_business"
+          | "create_service_order"
+          | "change_service_order"
+          | "save_order_workflow"
           ? string
           : undefined
       >;
     } & {
       queue_snapshot: RpcSpec<{ shop: string; history_page: number }, unknown>;
       queue_directory: RpcSpec<Record<never, never>, unknown>;
+      order_workspaces: RpcSpec<Record<never, never>, unknown>;
+      list_service_orders: RpcSpec<
+        OrderFilters & { shop: string | null },
+        unknown
+      >;
+      service_order_detail: RpcSpec<
+        { shop: string | null; ticket: string },
+        unknown
+      >;
     };
   };
 };
@@ -109,9 +125,15 @@ export async function command<K extends keyof CommandArgs>(
         "Could not confirm this request. Check your connection and retry.",
     );
   if (
-    ["register_queue_business", "save_queue_service", "join_queue"].includes(
-      name,
-    ) &&
+    [
+      "register_queue_business",
+      "save_queue_service",
+      "join_queue",
+      "register_order_business",
+      "create_service_order",
+      "change_service_order",
+      "save_order_workflow",
+    ].includes(name) &&
     !z.uuid().safeParse(data).success
   ) {
     throw new Error(

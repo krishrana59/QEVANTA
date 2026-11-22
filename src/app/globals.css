@@ -2,6 +2,80 @@
 @tailwind components;
 @tailwind utilities;
 
+.order-form,
+.order-details,
+.order-filters {
+  margin-block: 1rem;
+}
+.order-form textarea,
+.order-details textarea {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 10px;
+  min-height: 64px;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-weight: 400;
+}
+.order-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.order-metrics .metric span {
+  text-transform: capitalize;
+}
+.order-item-row,
+.order-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.order-form label,
+.order-details dd,
+.order-filters label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order-details h2 {
+  margin-bottom: 0.7rem;
+}
+.order-log,
+.order-timeline li {
+  border-top: 1px solid var(--line);
+  padding: 0.7rem 0;
+}
+.order-log small,
+.order-timeline small {
+  display: block;
+  color: var(--muted);
+}
+.order-timeline {
+  list-style: decimal;
+  padding-left: 1.5rem;
+}
+.order-timeline [aria-current="step"] {
+  color: #6b5306;
+}
+.overdue-label {
+  color: #9b3825;
+}
+@media (max-width: 600px) {
+  .order-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .order-filters,
+  .order-item-row {
+    grid-template-columns: 1fr;
+  }
+  .order-tabs {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
 .mode-strip {
   padding-top: 1rem;
   font-size: 0.9rem;
@@ -1250,10 +1324,7 @@ input[type="checkbox"] {
     gap: 14px;
   }
 }
-@media (max-width: 760px) {
-  .container {
-    width: calc(100% - 36px);
-  }
+@media (max-width: 900px) {
   .header-inner {
     height: 62px;
     gap: 12px;
@@ -1304,6 +1375,11 @@ input[type="checkbox"] {
   }
   .main-nav a.current:after {
     bottom: 0;
+  }
+}
+@media (max-width: 760px) {
+  .container {
+    width: calc(100% - 36px);
   }
   .hero-inner {
     min-height: 410px;

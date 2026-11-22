@@ -22,6 +22,7 @@ export function Header() {
     { url: "/", label: "Home" },
     { url: "/discover/", label: "Discover" },
     { url: "/activity/", label: "My activity" },
+    { url: "/orders/", label: "Orders" },
   ];
   return (
     <header className="header">

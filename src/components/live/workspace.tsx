@@ -61,6 +61,9 @@ export function LiveActivity() {
     <div className="container page">
       <span className="eyebrow">Customer dashboard</span>
       <h1>My activity</h1>
+      <Link className="button secondary" href="/orders/">
+        Track service orders
+      </Link>
       <PhoneAccess />
       {user &&
         (r.error ? (

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
+import { orderTests } from "./service-orders.mjs";
 import { directorySchema, snapshotSchema } from "../src/lib/queue/model.ts";
 
 let cluster, pool;
@@ -84,8 +85,17 @@ before(async () => {
    create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
    grant usage on schema auth to anon,authenticated;create publication supabase_realtime;`);
   const dir = new URL("../supabase/migrations/", import.meta.url);
-  for (const file of (await readdir(dir)).sort())
+  for (const file of (await readdir(dir)).sort()) {
+    if (file === "202611220001_service_orders.sql") {
+      await pool.query(
+        "insert into public.businesses(name,area,category) values ('Legacy Boutique','Market','Boutiques'),('Legacy Tailor','Market','Tailors')",
+      );
+      await pool.query(
+        "insert into public.queues(business_id) select id from public.businesses",
+      );
+    }
     await pool.query(await readFile(new URL(file, dir), "utf8"));
+  }
   await Promise.all([owner, guest, outsider].map((id) => person(id)));
 });
 after(async () => {
@@ -157,6 +167,8 @@ const act = (s, u, t, action) =>
     t,
     action,
   ]);
+
+orderTests({ request, shop, owner, guest, outsider, person, db: () => pool });
 
 test("concurrent duplicate joins and competing owner controls produce one transition", async () => {
   const s = await shop();

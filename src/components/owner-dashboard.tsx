@@ -49,6 +49,9 @@ export function OwnerDashboard() {
       <p className="lead">
         Manage the queue and service orders for a sample business.
       </p>
+      <Link className="text-link" href="/owner/orders/">
+        Open live order management
+      </Link>
       <div className="workspace-bar">
         <label>
           Business workspace

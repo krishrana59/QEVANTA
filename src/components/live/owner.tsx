@@ -31,6 +31,12 @@ export function LiveOwner() {
         </Link>
       </div>
       <PhoneAccess />
+      <Link
+        className="button secondary"
+        href={shop ? "/owner/orders/?business=" + shop.id : "/owner/orders/"}
+      >
+        Manage service orders
+      </Link>
       {user && (
         <>
           {result.error ? (
@@ -39,7 +45,7 @@ export function LiveOwner() {
             <p role="status">Loading workspaces…</p>
           ) : !shop ? (
             <p>
-              No registered businesses yet. Register your shop to configure its
+              No queue workspaces yet. Register your shop to configure its
               queue.
             </p>
           ) : (
