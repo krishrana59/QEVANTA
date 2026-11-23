@@ -4,6 +4,7 @@ import { getSupabasePublicConfig } from "./config";
 import { directorySchema, snapshotSchema } from "../queue/model";
 import type { OrderCommands, OrderFilters } from "../orders/model";
 import type { NotificationCommands } from "../notifications";
+import type { PlatformArgs } from "../platform";
 type CommandArgs = OrderCommands &
   NotificationCommands & {
     register_queue_business: {
@@ -70,7 +71,7 @@ type Database = {
           ? string
           : undefined
       >;
-    } & {
+    } & { [K in keyof PlatformArgs]: RpcSpec<PlatformArgs[K], unknown> } & {
       queue_snapshot: RpcSpec<{ shop: string; history_page: number }, unknown>;
       queue_directory: RpcSpec<Record<never, never>, unknown>;
       notification_shops: RpcSpec<Record<never, never>, unknown>;

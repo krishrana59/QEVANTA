@@ -10,6 +10,7 @@ const category = z.enum(orderCategories);
 export const workspacesSchema = z.array(
   z.object({
     business_id: z.uuid(),
+    manager: z.boolean().optional(),
     name: z.string(),
     category,
     contact: z.string(),

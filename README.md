@@ -6,6 +6,8 @@ Phase 3 adds live service orders for tailoring, motorcycle repair, appliance rep
 
 Phase 4 adds consent-based WhatsApp, SMS, and optional PWA push notifications. Run the separate notification worker in sandbox to exercise customer reminders, order updates, and delivery history. The deployment guide covers all three new migrations, environment settings, template variables, provider callbacks, and scheduler installation. [Notification setup and operations](docs/notifications.md)
 
+Phase 5 adds business profiles and onboarding, phone-bound staff invitations, metered test subscriptions, database-backed analytics, and a restricted platform administration area. Owners manage their business at `/owner/workspace/`. [Production checklist, security findings, verification and restore guide](docs/production-readiness.md)
+
 ## Enable service orders
 
 Phase 3 uses the same public Supabase URL, publishable key, and phone OTP configuration as Phase 2. There are **no new environment variables**. Apply the three `20261122...` migrations in order and rebuild the application. Keep `queue_private` outside the Data API's exposed schemas.

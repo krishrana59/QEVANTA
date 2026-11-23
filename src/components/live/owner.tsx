@@ -32,6 +32,9 @@ export function LiveOwner() {
         </Link>
       </div>
       <PhoneAccess />
+      <Link className="button secondary" href="/owner/workspace/">
+        Business workspace &amp; plans
+      </Link>
       <Link
         className="button secondary"
         href={shop ? "/owner/orders/?business=" + shop.id : "/owner/orders/"}
@@ -241,8 +244,12 @@ function Desk({
           <p>The waiting list is empty.</p>
         )}
       </section>
-      <QueueSettings snapshot={s} refresh={refresh} />
-      <Notifications shop={shop} owner />
+      {s.manager !== false && (
+        <>
+          <QueueSettings snapshot={s} refresh={refresh} />
+          <Notifications shop={shop} owner />
+        </>
+      )}
       <section className="panel live-settings">
         <h2>Token history · {s.history_count}</h2>
         {s.history.map((t) => (

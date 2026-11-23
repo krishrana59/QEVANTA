@@ -23,6 +23,11 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
         {owner ? "Business workspace" : "Customer dashboard"}
       </span>
       <h1>{owner ? "Order management" : "My service orders"}</h1>
+      {owner && (
+        <Link className="text-link" href="/owner/workspace/">
+          Business workspace &amp; plans
+        </Link>
+      )}
       {!liveConfigured ? (
         <div className="panel">
           <h2>Service orders need a connected workspace</h2>
@@ -133,19 +138,24 @@ function ShopOrders({
           ["create", "New order"],
           ["settings", "Settings & workflow"],
           ["notifications", "Notifications"],
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            aria-pressed={view === key}
-            className={view === key ? "active" : ""}
-            onClick={() => {
-              setCreated(null);
-              setView(key);
-            }}
-          >
-            {label}
-          </button>
-        ))}
+        ]
+          .filter(
+            ([key]) =>
+              workspace.manager !== false || ["list", "create"].includes(key),
+          )
+          .map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={view === key}
+              className={view === key ? "active" : ""}
+              onClick={() => {
+                setCreated(null);
+                setView(key);
+              }}
+            >
+              {label}
+            </button>
+          ))}
       </nav>
       {view === "notifications" ? (
         <Notifications shop={workspace.business_id} owner />

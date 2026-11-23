@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { User } from "@supabase/supabase-js";
 import { liveConfigured, supabase } from "@/lib/supabase/client";
+import { OtpChallenge } from "./otp-challenge";
 const Session = createContext<{ user: User | null; ready: boolean }>({
   user: null,
   ready: false,
@@ -30,6 +31,9 @@ export const useQueueSession = () => useContext(Session);
 export function PhoneAccess() {
   const { user, ready } = useQueueSession();
   const [phone, setPhone] = useState("+91");
+  const sitekey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+  const [captchaToken, setCaptchaToken] = useState(""),
+    [challenge, setChallenge] = useState(0);
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -43,8 +47,13 @@ export function PhoneAccess() {
       const result = user
         ? await auth.signOut({ scope: "local" })
         : sent
-          ? await auth.verifyOtp({ phone, token: code, type: "sms" })
-          : await auth.signInWithOtp({ phone });
+          ? await auth.verifyOtp({
+              phone,
+              token: code,
+              type: "sms",
+              options: { captchaToken },
+            })
+          : await auth.signInWithOtp({ phone, options: { captchaToken } });
       if (result.error) throw result.error;
       if (user || sent) {
         setCode("");
@@ -55,6 +64,10 @@ export function PhoneAccess() {
         e instanceof Error ? e.message : "Unable to verify this request.",
       );
     } finally {
+      if (sitekey) {
+        setCaptchaToken("");
+        setChallenge((n) => n + 1);
+      }
       setBusy(false);
     }
   }
@@ -101,7 +114,17 @@ export function PhoneAccess() {
             </label>
           )}
           <div className="inline-actions">
-            <button className="button secondary" disabled={busy}>
+            {sitekey && (
+              <OtpChallenge
+                sitekey={sitekey}
+                key={challenge}
+                onToken={setCaptchaToken}
+              />
+            )}
+            <button
+              className="button secondary"
+              disabled={busy || (!!sitekey && !captchaToken)}
+            >
               {busy
                 ? "Please wait…"
                 : sent

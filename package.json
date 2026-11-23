@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "tsx --test tests/estimate.test.ts tests/notifications.test.ts tests/postgres.test.mjs",
+    "test:e2e": "node tests/browser-e2e.mjs",
+    "test": "tsx --test tests/estimate.test.ts tests/notifications.test.ts tests/operations.test.ts tests/postgres.test.mjs",
     "notifications:worker": "tsx worker/server.ts",
     "dev": "next dev --webpack",
     "build": "next build --webpack && node scripts/normalize-static-segments.mjs",
@@ -31,10 +32,12 @@
     "@types/react-dom": "^19",
     "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.4.20",
+    "axe-core": "^4.14.1",
     "embedded-postgres": "^18.7.0-beta.19",
     "eslint": "^9.30.0",
     "eslint-config-next": "^16.1.0",
     "pg": "^8.23.1",
+    "playwright-core": "^1.65.1",
     "postcss": "^8.5.1",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.9.3"

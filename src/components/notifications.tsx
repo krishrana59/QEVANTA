@@ -316,8 +316,11 @@ function DeliveryHistory({ d }: { d: NotificationData }) {
             {h.status === "sandbox"
               ? "Sandbox · recorded only"
               : h.status === "accepted"
-                ? "Accepted by provider"
-                : h.status.replaceAll("_", " ")}
+                ? "Accepted by provider · delivery unconfirmed"
+                : h.status === "dead_letter" &&
+                    /unconfirmed/i.test(h.last_error ?? "")
+                  ? "Delivery unknown · operator review"
+                  : h.status.replaceAll("_", " ")}
           </p>
           <small>
             {new Date(h.created_at).toLocaleString()} · {h.attempts} attempt(s)

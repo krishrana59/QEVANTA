@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import { orderTests } from "./service-orders.mjs";
+import { platformTests } from "./platform-db.mjs";
 import { notificationTests } from "./notification-db.mjs";
 import { directorySchema, snapshotSchema } from "../src/lib/queue/model.ts";
 
@@ -100,8 +101,18 @@ before(async () => {
   await Promise.all([owner, guest, outsider].map((id) => person(id)));
 });
 after(async () => {
-  await pool?.end();
-  await cluster?.stop();
+  try {
+    if (pool)
+      await pool.query(
+        await readFile(
+          new URL("../supabase/checks/phase5.sql", import.meta.url),
+          "utf8",
+        ),
+      );
+  } finally {
+    await pool?.end();
+    await cluster?.stop();
+  }
 });
 test("PostgreSQL publishes committed queue revisions and public responses match the client contract", async () => {
   const s = await shop();
@@ -170,7 +181,27 @@ const act = (s, u, t, action) =>
   ]);
 
 orderTests({ request, shop, owner, guest, outsider, person, db: () => pool });
-notificationTests({ request, shop, owner, person, join, act, serve, db: () => pool });
+notificationTests({
+  request,
+  shop,
+  owner,
+  person,
+  join,
+  act,
+  serve,
+  db: () => pool,
+});
+platformTests({
+  request,
+  shop,
+  owner,
+  guest,
+  person,
+  join,
+  act,
+  serve,
+  db: () => pool,
+});
 
 test("concurrent duplicate joins and competing owner controls produce one transition", async () => {
   const s = await shop();

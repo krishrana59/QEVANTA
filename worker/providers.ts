@@ -20,7 +20,11 @@ export const jobSchema = z.object({
 export type Job = z.infer<typeof jobSchema>;
 export type Env = Record<string, string | undefined>;
 export function liveChannels(env: Env) {
-  if (env.NOTIFICATION_MODE !== "live") return [];
+  if (
+    env.NOTIFICATION_MODE !== "live" ||
+    env.NOTIFICATION_LIVE_APPROVED !== "true"
+  )
+    return [];
   const channels =
     env.NOTIFICATION_LIVE_CHANNELS?.split(",").map((x) => x.trim()) ?? [];
   return channels.filter((ch) => {
@@ -297,6 +301,7 @@ export async function dispatch(
 ): Promise<Outcome> {
   if (
     env.NOTIFICATION_MODE !== "live" ||
+    env.NOTIFICATION_LIVE_APPROVED !== "true" ||
     !env.NOTIFICATION_LIVE_CHANNELS?.split(",")
       .map((x) => x.trim())
       .includes(job.channel)

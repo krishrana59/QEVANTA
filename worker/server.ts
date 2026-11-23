@@ -1,12 +1,7 @@
 import { createServer } from "node:http";
 import { handle, type Rpc } from "./handlers";
-
-const base = process.env.SUPABASE_URL,
-  key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-if (!base || !key || (process.env.NOTIFICATION_CRON_SECRET?.length ?? 0) < 32)
-  throw new Error(
-    "Configure worker Supabase credentials and a scheduler secret of at least 32 characters.",
-  );
+import { alertOperations, validateWorkerEnv } from "./operations";
+const { base, key, port } = validateWorkerEnv(process.env);
 
 const rpc: Rpc = async (name, args) => {
   const response = await fetch(new URL("/rest/v1/rpc/" + name, base), {
@@ -35,7 +30,15 @@ const server = createServer(
     let holdsRun = false;
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
-      if (!["/run", "/hooks/whatsapp", "/hooks/sms"].includes(url.pathname)) {
+      if (
+        ![
+          "/run",
+          "/hooks/whatsapp",
+          "/hooks/sms",
+          "/healthz",
+          "/readyz",
+        ].includes(url.pathname)
+      ) {
         res.writeHead(404).end();
         return;
       }
@@ -90,10 +93,11 @@ const server = createServer(
         })
         .end(await response.text());
     } catch {
+      await alertOperations("worker_failure", process.env);
       res.writeHead(503).end("Notification service unavailable");
     } finally {
       if (holdsRun) running = false;
     }
   },
 );
-server.listen(Number(process.env.PORT ?? 8787));
+server.listen(port);

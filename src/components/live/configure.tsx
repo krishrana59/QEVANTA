@@ -117,7 +117,7 @@ export function QueueSettings({
     </details>
   );
 }
-function ServiceForm({
+export function ServiceForm({
   shop,
   service,
   refresh,

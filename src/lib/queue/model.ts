@@ -64,6 +64,7 @@ export const snapshotSchema = z.object({
   business: shopSchema,
   queue: settingsSchema,
   owner: z.boolean(),
+  manager: z.boolean().nullish(),
   within_hours: z.boolean(),
   server_time: z.string(),
   services: z.array(serviceSchema),

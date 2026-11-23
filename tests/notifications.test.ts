@@ -18,6 +18,7 @@ const job: Job = {
 };
 const env = {
   NOTIFICATION_MODE: "live",
+  NOTIFICATION_LIVE_APPROVED: "true",
   NOTIFICATION_LIVE_CHANNELS: "sms,whatsapp,push",
   SMS_PROVIDER: "twilio",
   TWILIO_ACCOUNT_SID: "AC" + "1".repeat(32),

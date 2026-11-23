@@ -46,6 +46,7 @@ export default function RootLayout({
                   : "Demo · Simulated experience"}
               </span>
               <Link href="/owner/register/">Register a business</Link>
+              <Link href="/pricing/">Business plans</Link>
             </div>
           </footer>
           <Pwa />

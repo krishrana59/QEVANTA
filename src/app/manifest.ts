@@ -4,7 +4,8 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "QueueLess — Local queues and services",
     short_name: "QueueLess",
-    description: "Explore neighborhood businesses and track demo services.",
+    id: "/",
+    description: "Find local businesses, join queues and track service orders.",
     start_url: "/",
     scope: "/",
     display: "standalone",

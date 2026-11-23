@@ -88,7 +88,7 @@ export function PrintableQr({
       <p>
         {demo
           ? "Scan to open this demo listing."
-          : "Scan or open the link from home to join this business’s queue."}
+          : "Scan the code or open the public business link from home."}
       </p>
       {failed ? (
         <p role="alert">QR preview unavailable.</p>

@@ -1657,3 +1657,10 @@ input[type="checkbox"] {
     animation-duration: 0s !important;
   }
 }
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem;
+}
+.stack > .panel, .stack .live-token { overflow-wrap: anywhere; }
+.panel summary { cursor: pointer; padding-block: .6rem; }
