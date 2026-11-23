@@ -9,6 +9,7 @@ import { PhoneAccess, useQueueSession } from "../live/session";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
 import { OrderList } from "./order-list";
+import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
 import { RegisterOrderShop, OrderSettings } from "./settings";
 export function OrderDashboard({ owner = false }: { owner?: boolean }) {
@@ -47,7 +48,10 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
           ) : owner ? (
             <OwnerOrders key={user.id} />
           ) : (
-            <OrderList key={user.id} shop={null} />
+            <div key={user.id}>
+              <Notifications />
+              <OrderList shop={null} />
+            </div>
           )}
         </>
       )}
@@ -128,6 +132,7 @@ function ShopOrders({
           ["list", "Orders"],
           ["create", "New order"],
           ["settings", "Settings & workflow"],
+          ["notifications", "Notifications"],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -142,7 +147,9 @@ function ShopOrders({
           </button>
         ))}
       </nav>
-      {view === "create" ? (
+      {view === "notifications" ? (
+        <Notifications shop={workspace.business_id} owner />
+      ) : view === "create" ? (
         <CreateOrderForm
           workspace={workspace}
           onCreated={(id) => {

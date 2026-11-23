@@ -14,6 +14,7 @@ import {
 } from "./queue-ui";
 import { QueueSettings } from "./configure";
 import { PrintableQr } from "../business-qr";
+import { Notifications } from "../notifications";
 export function LiveOwner() {
   const { user } = useQueueSession();
   const result = useDirectory();
@@ -241,6 +242,7 @@ function Desk({
         )}
       </section>
       <QueueSettings snapshot={s} refresh={refresh} />
+      <Notifications shop={shop} owner />
       <section className="panel live-settings">
         <h2>Token history · {s.history_count}</h2>
         {s.history.map((t) => (

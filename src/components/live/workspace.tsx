@@ -9,6 +9,7 @@ import { PhoneAccess, useQueueSession } from "./session";
 import { queueUrl } from "@/lib/queue/model";
 import { LoadProblem } from "./queue-ui";
 import { EmptyState } from "../ui";
+import { Notifications } from "../notifications";
 export function WorkspaceMode({
   live,
   demo,
@@ -65,6 +66,7 @@ export function LiveActivity() {
         Track service orders
       </Link>
       <PhoneAccess />
+      {user && <Notifications key={user.id} />}
       {user &&
         (r.error ? (
           <LoadProblem message={r.error} retry={r.refresh} />

@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { Notifications } from "../notifications";
 import { useSearchParams } from "next/navigation";
 import { z } from "zod";
 import { money } from "@/lib/catalog";
@@ -133,6 +134,7 @@ function QueueBody({
           </div>
           <h3 className="section-space">Phone verification</h3>
           <PhoneAccess />
+          {user && <Notifications shop={s.business.id} />}
         </section>
         <aside className="panel">
           <h2>{mine ? "Your queue token" : "Join the queue"}</h2>
@@ -186,7 +188,7 @@ function QueueBody({
             My activity
           </Link>
           <p className="sample-caption">
-            Keep this page open for updates. Wait times are approximate.
+            Wait times are approximate and change as the queue moves.
           </p>
         </aside>
       </div>

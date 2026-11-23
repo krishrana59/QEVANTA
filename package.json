@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "tsx --test tests/estimate.test.ts tests/postgres.test.mjs",
+    "test": "tsx --test tests/estimate.test.ts tests/notifications.test.ts tests/postgres.test.mjs",
+    "notifications:worker": "tsx worker/server.ts",
     "dev": "next dev --webpack",
     "build": "next build --webpack && node scripts/normalize-static-segments.mjs",
     "lint": "eslint .",
@@ -18,6 +19,9 @@
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "tsx": "^4.23.15",
+    "twilio": "^6.3.1",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -25,6 +29,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.4.20",
     "embedded-postgres": "^18.7.0-beta.19",
     "eslint": "^9.30.0",
@@ -32,7 +37,6 @@
     "pg": "^8.23.1",
     "postcss": "^8.5.1",
     "tailwindcss": "^3.4.17",
-    "tsx": "^4.23.15",
     "typescript": "~5.9.3"
   },
   "engines": {

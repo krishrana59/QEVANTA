@@ -4,6 +4,8 @@ QueueLess is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 add
 
 Phase 3 adds live service orders for tailoring, motorcycle repair, appliance repair (including gas stoves), and other service businesses. Owners manage them at `/owner/orders/`. Customers track orders across businesses at `/orders/` using their verified phone number.
 
+Phase 4 adds consent-based WhatsApp, SMS, and optional PWA push notifications. Run the separate notification worker in sandbox to exercise customer reminders, order updates, and delivery history. The deployment guide covers all three new migrations, environment settings, template variables, provider callbacks, and scheduler installation. [Notification setup and operations](docs/notifications.md)
+
 ## Enable service orders
 
 Phase 3 uses the same public Supabase URL, publishable key, and phone OTP configuration as Phase 2. There are **no new environment variables**. Apply the three `20261122...` migrations in order and rebuild the application. Keep `queue_private` outside the Data API's exposed schemas.
@@ -29,7 +31,7 @@ Verify that this job appears in the project's Cron dashboard. [Supabase Cron set
 
 Prices and advances are recorded in integer paise. The database calculates the balance. Completion promises use the shop timezone captured on creation. A date without a time is due at the end of that local day. Original and revised promises remain visible. A working order past its deadline is overdue; ready orders await pickup and completed orders retain an actual completion timestamp. Order screens refresh after writes, on return to the tab, and every 30 seconds while visible.
 
-**Privacy and notifications.** Owner searches run inside the selected business. Customer reads require an OTP session and a confirmed Auth phone matching the order fingerprint. Private notes and contact phone fields are excluded from customer responses. Business contact and pickup instructions are customer-visible. Outbox entries for creation, promise changes, delays, pickup readiness, and completion are committed with their originating change. The Phase 4 sender can consume pending rows; delivery processing is not enabled. A sent state requires a provider reference and confirmation timestamp.
+**Privacy and notifications.** Owner searches run inside the selected business. Customer reads require an OTP session and a confirmed Auth phone matching the order fingerprint. Private notes and contact phone fields are excluded from customer responses. Business contact and pickup instructions are customer-visible. Outbox entries for creation, promise changes, delays, pickup readiness, and completion are committed with their originating change. Phase 4 links these events to per-channel jobs for consenting customers and records provider callbacks in the notification history.
 
 ## Run locally
 
@@ -64,7 +66,7 @@ npx supabase db push
 | `/owner/register/` | Phone-verified registration with a closed queue by default |
 | `/businesses/[slug]/` and `/businesses/local/` | Preserved Phase 1 examples and device-local profiles |
 
-Use separate browser profiles or devices for an owner and a customer. Test the public link, join as a verified customer, mark your arrival, then use **Call next** and **Complete & next** as the owner. Refresh or reconnect to recover the same token. Real tokens and business profiles are stored in PostgreSQL. SMS for sign-in is the only messaging integration in this phase.
+Use separate browser profiles or devices for an owner and a customer. Test the public link, join as a verified customer, mark your arrival, then use **Call next** and **Complete & next** as the owner. Refresh or reconnect to recover the same token. Real tokens and business profiles are stored in PostgreSQL. The customer can separately enable transactional updates from the business.
 
 ## Queue rules
 
@@ -86,7 +88,7 @@ Use separate browser profiles or devices for an owner and a customer. Test the p
 
 Clients perform mutations through scoped PostgreSQL functions. Each function uses a fixed search path and checks the authenticated customer's identity or the shop's owner membership. Phone verification checks the confirmed Auth phone and the OTP session claim. Auth stores the phone number, and a private salted fingerprint enforces duplicate prevention. Public queue workloads contain timing and ordinal data. Customer IDs, phone numbers, and private token IDs are excluded from the public snapshot.
 
-Queue events provide persistent inputs for Phase 4. Notification preferences default to disabled. This version has no queue notification sender or delivery claims.
+Queue events provide persistent inputs for Phase 4. Notification preferences default to disabled. The notification worker checks current queue state, consent, and channel settings at dispatch.
 
 ## Checks and production build
 
@@ -101,7 +103,7 @@ The tests start a disposable PostgreSQL cluster on loopback, install an Auth rol
 
 For the live deployment acceptance check, verify a real SMS code and keep the same queue open on two independent devices. Confirm that owner actions update the customer page and that refresh restores the active token. Production builds export `out/` for static hosting with directory indexes. The service worker supplies an offline fallback. Queue mutations require connectivity.
 
-The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. The outbox event should remain pending.
+The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. With a channel enabled and consent recorded, the next worker run processes the corresponding delivery.
 
 ## Phase 1 demo
 

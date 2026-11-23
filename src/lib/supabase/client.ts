@@ -3,50 +3,52 @@ import { z } from "zod";
 import { getSupabasePublicConfig } from "./config";
 import { directorySchema, snapshotSchema } from "../queue/model";
 import type { OrderCommands, OrderFilters } from "../orders/model";
-type CommandArgs = OrderCommands & {
-  register_queue_business: {
-    shop_name: string;
-    area_name: string;
-    category_name: string;
-    service_name: string;
-    service_minutes: number;
-    service_price: number;
-    registration_key: string;
+import type { NotificationCommands } from "../notifications";
+type CommandArgs = OrderCommands &
+  NotificationCommands & {
+    register_queue_business: {
+      shop_name: string;
+      area_name: string;
+      category_name: string;
+      service_name: string;
+      service_minutes: number;
+      service_price: number;
+      registration_key: string;
+    };
+    configure_queue: {
+      shop: string;
+      max_capacity: number;
+      provider_count: number;
+      grace: number;
+      opens_at: string;
+      closes_at: string;
+      zone: string;
+    };
+    save_queue_service: {
+      shop: string;
+      service: string | null;
+      label: string;
+      duration: number;
+      rupees: number;
+      enabled: boolean;
+    };
+    set_queue_state: {
+      shop: string;
+      desired: "open" | "paused" | "closed";
+      expected: "open" | "paused" | "closed";
+    };
+    join_queue: { shop: string; service: string; request_key: string };
+    serve_queue: {
+      shop: string;
+      ticket: string;
+      action: "next" | "start" | "complete" | "skip";
+    };
+    customer_queue_action: {
+      shop: string;
+      ticket: string;
+      action: "on_way" | "arrive" | "cancel";
+    };
   };
-  configure_queue: {
-    shop: string;
-    max_capacity: number;
-    provider_count: number;
-    grace: number;
-    opens_at: string;
-    closes_at: string;
-    zone: string;
-  };
-  save_queue_service: {
-    shop: string;
-    service: string | null;
-    label: string;
-    duration: number;
-    rupees: number;
-    enabled: boolean;
-  };
-  set_queue_state: {
-    shop: string;
-    desired: "open" | "paused" | "closed";
-    expected: "open" | "paused" | "closed";
-  };
-  join_queue: { shop: string; service: string; request_key: string };
-  serve_queue: {
-    shop: string;
-    ticket: string;
-    action: "next" | "start" | "complete" | "skip";
-  };
-  customer_queue_action: {
-    shop: string;
-    ticket: string;
-    action: "on_way" | "arrive" | "cancel";
-  };
-};
 type RpcSpec<A, R> = { Args: A; Returns: R };
 type Database = {
   public: {
@@ -71,6 +73,13 @@ type Database = {
     } & {
       queue_snapshot: RpcSpec<{ shop: string; history_page: number }, unknown>;
       queue_directory: RpcSpec<Record<never, never>, unknown>;
+      notification_shops: RpcSpec<Record<never, never>, unknown>;
+      notification_reminder: RpcSpec<{ shop: string }, string | null>;
+      notification_runtime: RpcSpec<Record<never, never>, unknown>;
+      notification_dashboard: RpcSpec<
+        { shop: string; owner_view: boolean },
+        unknown
+      >;
       order_workspaces: RpcSpec<Record<never, never>, unknown>;
       list_service_orders: RpcSpec<
         OrderFilters & { shop: string | null },

@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import { orderTests } from "./service-orders.mjs";
+import { notificationTests } from "./notification-db.mjs";
 import { directorySchema, snapshotSchema } from "../src/lib/queue/model.ts";
 
 let cluster, pool;
@@ -79,7 +80,7 @@ before(async () => {
     password,
     max: 20,
   });
-  await pool.query(`create role authenticated; create role anon; create schema auth;
+  await pool.query(`create role authenticated; create role anon; create role service_role; create schema auth;
    create table auth.users(id uuid primary key,phone text,phone_confirmed_at timestamptz);
    create function auth.jwt() returns jsonb language sql stable as $$select current_setting('request.jwt.claims',true)::jsonb$$;
    create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
@@ -169,6 +170,7 @@ const act = (s, u, t, action) =>
   ]);
 
 orderTests({ request, shop, owner, guest, outsider, person, db: () => pool });
+notificationTests({ request, shop, owner, person, join, act, serve, db: () => pool });
 
 test("concurrent duplicate joins and competing owner controls produce one transition", async () => {
   const s = await shop();
