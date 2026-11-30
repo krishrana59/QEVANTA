@@ -115,12 +115,10 @@ after(async () => {
     await cluster?.stop();
   }
 });
-test("a browser owner without email or phone can register only their own workspace", async () => {
-  const browserOwner = randomUUID();
-  await pool.query("insert into auth.users(id) values($1)", [browserOwner]);
+test("registration requires authenticated confirmed email and OTP", async () => {
   const sql = "select public.register_order_business('Studio','Market','Boutique & Tailoring',$1) value";
-  const id = await request(browserOwner,sql,[randomUUID()],"anonymous");
-  await assert.rejects(request(guest,"select public.tenant_summary($1)",[id]), /access/);
+  await assert.rejects(request(guest,sql,[randomUUID()]), /Verify your email/);
+  await assert.rejects(request(owner,sql,[randomUUID()],"password"), /Verify your email/);
   await assert.rejects(request(null,sql,[randomUUID()]), /permission denied/);
 });
 test("PostgreSQL publishes committed queue revisions and public responses match the client contract", async () => {

@@ -45,7 +45,7 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
           <PhoneAccess emailLogin={owner} />
           {!ready ? (
             <p role="status">Restoring session…</p>
-          ) : !user ? (
+          ) : !user || (owner && user.is_anonymous) ? (
             <p>
               {owner
                 ? "Verify your email to manage business orders."

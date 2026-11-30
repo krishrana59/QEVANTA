@@ -74,9 +74,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   let pg, rest, web, proxy, browser, worker;
   const errors = [];
-  function session(id, phone, email = "") {
+  function session(id, phone, email = "", anonymous = false) {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
+      is_anonymous: anonymous,
       sub: id,
       role: "authenticated",
       aud: "authenticated",
@@ -102,6 +103,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       expires_at: now + 3600,
       refresh_token: crypto.randomUUID(),
       user: {
+        is_anonymous: anonymous,
         id,
         phone,
         aud: "authenticated",
@@ -186,11 +188,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       assert.equal(r.status, 200, await r.text());
     }
     const ownerSession = session(owner, "", "owner@example.test"),
+      legacySession = session(owner, "", "", true),
       customerSession = session(customer, "919999999982");
     proxy = http.createServer(async (req, res) => {
       const cors = {
         "access-control-allow-origin": base,
-        "access-control-allow-methods": "GET,POST,OPTIONS",
+        "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
         "access-control-allow-headers":
           req.headers["access-control-request-headers"] || "*",
         "access-control-expose-headers": "*",
@@ -203,16 +206,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       for await (const part of req) parts.push(part);
       const body = Buffer.concat(parts).toString();
       if (req.url.startsWith("/auth/v1/")) {
-        const input = JSON.parse(body || "{}");
+        const input = JSON.parse(body.toString() || "{}");
         const path = new URL(req.url,base);
         const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
-        if (path.pathname === "/auth/v1/signup" && !input.email && !input.phone) {
-          const id = crypto.randomUUID();
-          await pg.query("insert into auth.users(id) values($1)",[id]);
-          const browserSession = session(id,"");
-          browserSession.user.is_anonymous = true;
-          return json(200,browserSession);
-        }
+        if (path.pathname === "/auth/v1/logout" && req.method === "POST") return res.writeHead(204,cors).end();
+        if (path.pathname === "/auth/v1/user" && req.method === "PUT" &&
+            req.headers.authorization === "Bearer "+legacySession.access_token && input.email === ownerSession.user.email)
+          return json(200, {...legacySession.user, new_email: input.email});
+        if (path.pathname === "/auth/v1/verify" && input.type === "email_change" &&
+            input.email === ownerSession.user.email && input.token === "654321")
+          return json(200,ownerSession);
         if (path.pathname === "/auth/v1/user")
           return req.headers.authorization === "Bearer "+ownerSession.access_token ? json(200,ownerSession.user) : json(401,{msg:"Invalid token"});
         if (input.email && input.token === "111111") return json(403,{code:"otp_expired",msg:"Token expired"});
@@ -296,17 +299,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     const o = await a.newPage();
     o.setDefaultTimeout(12000);
-    await o.goto(base + "/owner/");
+    await o.goto(base + "/owner/register/");
     await o.getByLabel("Business email").fill("owner@example.test");
     await o.getByRole("button",{name:"Request email code"}).click();
     await o.getByLabel("Email code for owner@example.test").fill("000000");
-    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByRole("button",{name:"Verify OTP"}).click();
     await o.getByRole("alert").filter({hasText:"Invalid verification code"}).waitFor();
     await o.getByLabel("Email code for owner@example.test").fill("111111");
-    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByRole("button",{name:"Verify OTP"}).click();
     await o.getByRole("alert").filter({hasText:"expired"}).waitFor();
     await o.getByLabel("Email code for owner@example.test").fill("123456");
-    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByRole("button",{name:"Verify OTP"}).click();
     await o.getByLabel("Business name",{exact:true}).waitFor();
     await o.goto(base + "/owner/orders/");
     await o.getByLabel("Business name", { exact: true }).fill("Willow Studio");
@@ -325,18 +328,41 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await linkPage.getByLabel("Business email").fill("owner@example.test");
     await linkPage.getByRole("button",{name:"Request email code"}).click();
     const otp = linkPage.getByLabel("Email code for owner@example.test");
+    await linkPage.getByRole("button",{name:"Change Email"}).click();
+    await linkPage.getByLabel("Business email").waitFor();
+    await linkPage.getByRole("button",{name:"I already have an email code"}).click();
     await otp.fill("12345");
     assert.equal(await otp.evaluate(el=>el.checkValidity()),false);
-    const resend = linkPage.getByRole("button",{name:"Resend code"});
+    const resend = linkPage.getByRole("button",{name:"Resend OTP"});
     assert.ok(await resend.isDisabled());
     await linkPage.clock.fastForward(61000);
     await Promise.all([linkPage.waitForResponse(r => r.url().includes("/auth/v1/otp") && r.ok()),resend.click()]);
     await otp.fill("123456");
-    await linkPage.getByRole("button",{name:"Verify code"}).click();
+    await linkPage.getByRole("button",{name:"Verify OTP"}).click();
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
     await linkPage.reload();
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
+    await linkPage.goto(base+"/owner/orders/");
+    await linkPage.getByRole("button", {name:"Settings & workflow"}).waitFor();
+    await linkPage.getByRole("button",{name:"Sign out"}).click();
+    await linkPage.getByLabel("Business email").waitFor();
+    await linkPage.reload();
+    await linkPage.getByLabel("Business email").waitFor();
     await linkContext.close();
+    const recovery = await localContext(browser,{});
+    const recover = await recovery.newPage();
+    await recover.goto(base);
+    await recover.evaluate(session => localStorage.setItem("sb-127-auth-token",JSON.stringify(session)),legacySession);
+    await recover.goto(base+"/owner/register/");
+    await recover.getByText("Link your business email to keep this workspace").waitFor();
+    assert.equal(await recover.getByRole("button",{name:"Create workspace"}).count(),0);
+    await recover.getByLabel("Business email").fill("owner@example.test");
+    await recover.getByRole("button",{name:"Request email code"}).click();
+    await recover.getByLabel("Email code for owner@example.test").fill("654321");
+    await recover.getByRole("button",{name:"Verify OTP"}).click();
+    await recover.waitForURL(base+"/owner/");
+    await recover.getByText(/Verified email: owner@example.test/).waitFor();
+    await recovery.close();
     const limited = await localContext(browser,{});
     const retry = await limited.newPage();
     await retry.goto(base+"/owner/");
@@ -349,7 +375,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await retry.getByLabel("Business email").fill("owner@example.test");
     await retry.getByRole("button",{name:"I already have an email code"}).click();
     await retry.getByLabel("Email code for owner@example.test").fill("123456");
-    await retry.getByRole("button",{name:"Verify code"}).click();
+    await retry.getByRole("button",{name:"Verify OTP"}).click();
     await retry.getByText(/Verified email: owner@example.test/).waitFor();
     await limited.close();
 
@@ -520,17 +546,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       1,
     );
     await checkWorkspace(o, p, base, tick, pg, customer);
-    const fresh = await localContext(browser,{});
-    const newOwner = await fresh.newPage();
-    await newOwner.goto(base+"/owner/register/");
-    await newOwner.getByLabel("Business name",{exact:true}).fill("One Click Studio");
-    for (const [label,value] of Object.entries({Neighborhood:"Market",Description:"Tailoring","Public address":"22 Market Road","Business contact phone":"+919000000000","First service":"Fitting"}))
-      await newOwner.getByLabel(label,{exact:true}).fill(value);
-    await newOwner.getByRole("button",{name:"Create workspace"}).click();
-    await newOwner.getByRole("heading",{name:"One Click Studio"}).waitFor();
-    await newOwner.reload();
-    await newOwner.getByRole("heading",{name:"One Click Studio"}).waitFor();
-    await fresh.close();
     console.log(
       "Verified mobile owner and customer notification forms, sandbox worker via signed role and real PostgREST, history and opt-out.",
     );

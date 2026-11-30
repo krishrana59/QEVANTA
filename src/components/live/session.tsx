@@ -32,6 +32,8 @@ export function QueueSession({ children }: { children: ReactNode }) {
 export const useQueueSession = () => useContext(Session);
 export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
   const { user, ready } = useQueueSession();
+  const linking = emailLogin && !!user?.is_anonymous;
+  const signedIn = user && !linking;
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("+91");
@@ -57,22 +59,24 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
   async function submit(e: FormEvent, resend = false) {
     e.preventDefault();
     const verifying = sent && !resend;
-    if (busy || (!user && !verifying && emailLogin && wait > 0)) return;
+    if (busy || (!signedIn && !verifying && emailLogin && wait > 0)) return;
     setBusy(true);
     setError("");
     try {
       const auth = supabase().auth;
-      const result = user
+      const result = signedIn
         ? await auth.signOut({ scope: "local" })
         : verifying
           ? await auth.verifyOtp({
               ...(emailLogin
-                ? { email: email.trim(), type: "email" as const }
+                ? { email: email.trim(), type: linking ? "email_change" as const : "email" as const }
                 : { phone, type: "sms" as const }),
               token: code,
               options: { captchaToken },
             })
-          : await auth.signInWithOtp({
+          : linking
+            ? await auth.updateUser({ email: email.trim() })
+            : await auth.signInWithOtp({
               ...(emailLogin ? { email: email.trim() } : { phone }),
               options: { captchaToken },
             });
@@ -98,7 +102,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
         throw result.error;
       }
       if (
-        !user &&
+        !signedIn &&
         verifying &&
         emailLogin &&
         ["/owner", "/owner/register"].includes(
@@ -106,7 +110,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
         )
       )
         router.replace(await ownerDestination());
-      if (user || verifying) {
+      if (signedIn || verifying) {
         setCode("");
         setSent(false);
       } else {
@@ -132,7 +136,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
   if (!ready) return <p role="status">Restoring your session…</p>;
   return (
     <form className="panel form-panel phone-access" onSubmit={submit}>
-      {user ? (
+      {signedIn ? (
         <div className="row between">
           <span>
             Signed in ·{" "}
@@ -152,7 +156,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
             {emailLogin
               ? sent
                 ? "Verify your email"
-                : "Sign in to Qevanta with your business email"
+                : linking ? "Link your business email to keep this workspace" : "Sign in to Qevanta with your business email"
               : sent
                 ? "Verify your phone"
                 : "Sign in with your phone"}
@@ -229,7 +233,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
               {busy
                 ? "Please wait…"
                 : sent
-                  ? "Verify code"
+                  ? emailLogin ? "Verify OTP" : "Verify code"
                   : emailLogin
                     ? "Request email code"
                     : "Request SMS code"}
@@ -256,7 +260,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
                 disabled={busy || wait > 0 || (!!sitekey && !captchaToken)}
                 onClick={(e) => submit(e, true)}
               >
-                Resend code
+                Resend OTP
               </button>
             )}
             {sent && (
@@ -270,7 +274,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
                 }}
               >
                 {emailLogin
-                  ? "Change email"
+                  ? "Change Email"
                   : "Change number or request another code"}
               </button>
             )}

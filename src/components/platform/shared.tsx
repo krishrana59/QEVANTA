@@ -37,7 +37,7 @@ export function Access({
       <PhoneAccess emailLogin={emailLogin} />
       {!ready ? (
         <p role="status">Restoring session…</p>
-      ) : user ? (
+      ) : user && (!emailLogin || !user.is_anonymous) ? (
         <div key={user.id}>{children}</div>
       ) : (
         <p>Verify your {emailLogin ? "email" : "phone"} to continue.</p>

@@ -41,7 +41,7 @@ export function LiveOwner() {
       >
         Manage service orders
       </Link>
-      {user && (
+      {user && !user.is_anonymous && (
         <>
           {result.error ? (
             <LoadProblem message={result.error} retry={result.refresh} />

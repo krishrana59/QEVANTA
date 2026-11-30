@@ -43,11 +43,11 @@ Use Node.js 22 or newer and npm. Install dependencies with `npm ci`, start `npm 
 
 ## Enable live queues
 
-1. Create a Supabase project. Allow new users and enable Anonymous Sign-Ins in Supabase Authentication for one-click business registration. Apply the migrations through 202611300001_browser_owner_registration.sql. Email OTP is optional for returning email-based owners. In the Magic Link email template include the numeric code {{ .Token }}. Configure custom SMTP for pilot recipients outside your Supabase project team. Owner sign-in requires no SMS provider. Customer phone-based tracking separately requires Phone Auth and an SMS provider. Keep SMS provider credentials in Supabase. Set appropriate OTP rate limits for your deployment. [Supabase phone sign-in](https://supabase.com/docs/guides/auth/phone-login)
+1. Create a Supabase project. Enable the Email provider, allow new users, and keep Confirm email enabled for owner registration. In the Magic Link email template include the numeric code {{ .Token }}. Configure custom SMTP for pilot recipients outside your Supabase project team. Owner sign-in requires no SMS provider. Customer phone-based tracking separately requires Phone Auth and an SMS provider. Keep SMS provider credentials in Supabase. Set appropriate OTP rate limits for your deployment. [Supabase phone sign-in](https://supabase.com/docs/guides/auth/phone-login)
 2. Apply the SQL files in `supabase/migrations/` to the project in filename order. Each file runs in a transaction. They assume a standard Supabase project with Auth, the Data API, the `anon` and `authenticated` roles, and the default `supabase_realtime` publication. You can use the Supabase SQL editor or the CLI commands below. If your project already has tables with these names, review and reconcile the schema before applying the migrations.
 3. Enable the project's Realtime service. The migration adds `public.queues` to its publication. Limit exposed Data API schemas to the intended public API. Keep `queue_private` and `auth` private.
 4. Copy `.env.example` to `.env.local`. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the same project. The browser only needs the publishable key. Restart the dev server or rebuild the static export after setting these values.
-5. Open **For business → Register a business**. Enter shop details and click Create workspace. A new owner session belongs to this browser; clearing site data or signing out can lose access. In the owner dashboard, set hours, timezone, provider count, capacity, and grace period. Open the queue when ready.
+5. Open **For business → Register a business**. Verify the owner's email, enter shop details, and create the first service. In the owner dashboard, set hours, timezone, provider count, capacity, and grace period. Open the queue when ready.
 6. Use **Show QR code** to download a PNG, print a counter sign, or open the public queue page. For customers on other devices, build and host `out/` at a customer-accessible HTTPS origin before printing codes. A localhost QR points back to the scanning device.
 
 For CLI-based migrations, initialize CLI configuration once if needed, then run:
@@ -111,13 +111,13 @@ The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue busin
 
 ## Owner email sign-in
 
-In Supabase Authentication, enable Email and Confirm email. Under Email provider settings set Email OTP Length to 6. Under Email Templates update both **Magic Link** and **Confirm signup**. Set the subject to **Your Qevanta verification code** and replace the entire body with:
+In Supabase Authentication, enable Email and Confirm email. Under Email provider settings set Email OTP Length to 6. Under Email Templates update **Magic Link**, **Confirm signup**, and **Change email address**. Set the subject to **Your Qevanta verification code** and replace the entire body with:
 
 ~~~html
 <p>Your Qevanta verification code is <strong>{{ .Token }}</strong>.</p>
 ~~~
 
-Save both templates. Remove any confirmation link or token-hash URL. Use custom SMTP for pilot recipients. Enter the code in the same Qevanta form; resend becomes available after 60 seconds, subject to the provider quota.
+Save all three templates. Remove any confirmation link or token-hash URL. Keep your configured Resend custom SMTP sender. Enter the code in the same Qevanta form; resend becomes available after 60 seconds, subject to the provider quota.
 
 ## Phase 1 demo
 
@@ -126,3 +126,10 @@ The example businesses use Bengaluru and INR pricing. Saved listings, simulated 
 ## Photography
 
 Illustrative photography from Unsplash and Pexels. Pexels photographers include Anna Shvets (tailoring), Andrea Piacquadio (motorcycle service), Cedric Fauntleroy (clinic), and Bulat843 (appliance repair).
+
+
+### Existing anonymous workspaces
+
+Apply migration `202611300002_permanent_owner_email.sql` after the preceding migrations. Under Authentication > Sign In / Providers, enable Allow manual linking for recovery and disable Allow anonymous sign-ins for new sessions. An existing anonymous owner should open /owner/ in the original signed-in browser, link an unused email, and verify its code before signing out. Linking keeps the same Auth user ID and business memberships. Future logins use the same email on any device.
+
+If the original session was lost or the email belongs to another account, contact the project administrator. Require independent, non-public evidence of ownership and a confirmed destination Auth user. Record the approval and both user IDs, then transfer only the verified business membership in a reviewed database transaction. A public business name or contact phone is insufficient for recovery.

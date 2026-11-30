@@ -4,9 +4,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent } from "react";
 import { z } from "zod";
 import { categories, platform, profile, workspaceUrl } from "@/lib/platform";
-import { liveConfigured, ensureOwnerSession } from "@/lib/supabase/client";
+import { liveConfigured } from "@/lib/supabase/client";
 import { useQueueSession } from "../live/session";
-import { fields, ReadState, usePlatformRead } from "./shared";
+import { Access, fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { Onboarding } from "../onboarding";
 const optionalProfile = profile.nullable();
@@ -43,7 +43,7 @@ function ProfileFields({ p }: { p?: Profile }) {
           defaultValue={p?.contact}
         />
       </label>
-      {!p && <small>Your contact number appears on the business page. </small>}
+      {!p && <small>Your contact number appears on the business page. Registration uses your verified email.</small>}
       <div className="form-pair">
         <label>
           Opening time
@@ -72,7 +72,7 @@ function ProfileFields({ p }: { p?: Profile }) {
   );
 }
 export function Registration() {
-  const { user, ready } = useQueueSession();
+  const { user } = useQueueSession();
   const legacy = useSearchParams().get("queue") === "1";
   if (legacy) return <Onboarding live />;
   return (
@@ -81,8 +81,9 @@ export function Registration() {
         Owner dashboard
       </Link>
       <h1>Register your business with Qevanta</h1>
-      {(!user || user.is_anonymous) && <p>Workspace access is saved in this browser. Clearing site data or signing out can permanently remove your access.</p>}
-      {ready ? <RegistrationForm /> : <p role="status">Loading registration...</p>}
+      <Access emailLogin>
+        {user?.email_confirmed_at ? <RegistrationForm /> : <p>Sign out and verify your email to register a business.</p>}
+      </Access>
       <Link className="text-link" href="/owner/register/?queue=1">
         Queue-only registration
       </Link>
@@ -97,8 +98,7 @@ function RegistrationForm() {
     const details = fields(e.currentTarget);
     void a.run(
       details,
-      async (key) => {
-        await ensureOwnerSession();
+      async (key) =>
         router.push(
           workspaceUrl(
             z
@@ -110,8 +110,7 @@ function RegistrationForm() {
                 }),
               ),
           ),
-        );
-      },
+        ),
       "Workspace created.",
     );
   }
