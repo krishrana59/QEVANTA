@@ -5,6 +5,7 @@ import { type FormEvent } from "react";
 import { z } from "zod";
 import { categories, platform, profile, workspaceUrl } from "@/lib/platform";
 import { liveConfigured } from "@/lib/supabase/client";
+import { useQueueSession } from "../live/session";
 import { Access, fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { Onboarding } from "../onboarding";
@@ -32,14 +33,17 @@ function ProfileFields({ p }: { p?: Profile }) {
         />
       </label>
       <label>
-        Public contact details
+        {p ? "Public contact details" : "Business contact phone"}
         <input
           required
+          type={p ? "text" : "tel"}
+          autoComplete={p ? undefined : "tel"}
           name="contact"
           maxLength={150}
           defaultValue={p?.contact}
         />
       </label>
+      {!p && <small>Your contact number appears on the business page. Registration uses your verified email.</small>}
       <div className="form-pair">
         <label>
           Opening time
@@ -68,6 +72,7 @@ function ProfileFields({ p }: { p?: Profile }) {
   );
 }
 export function Registration() {
+  const { user } = useQueueSession();
   const legacy = useSearchParams().get("queue") === "1";
   if (legacy) return <Onboarding live />;
   return (
@@ -77,7 +82,7 @@ export function Registration() {
       </Link>
       <h1>Register your business with Qevanta</h1>
       <Access emailLogin>
-        <RegistrationForm />
+        {user?.email_confirmed_at ? <RegistrationForm /> : <p>Sign out and verify your email to register a business.</p>}
       </Access>
       <Link className="text-link" href="/owner/register/?queue=1">
         Queue-only registration

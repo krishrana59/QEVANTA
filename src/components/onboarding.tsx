@@ -40,7 +40,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
     }
     const id = crypto.randomUUID();
     if (live) {
-      if (!user || busy) return;
+      if (!user?.email_confirmed_at || busy) return;
       setBusy(true);
       try {
         registrationKey.current ??= crypto.randomUUID();
@@ -105,6 +105,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
           : "Build a local demo workspace for your services."}
       </p>
       {live && <PhoneAccess emailLogin />}
+      {live && user && !user.email_confirmed_at && <p>Sign out and verify your email to register a business.</p>}
       <ol className="stepper">
         {["Business details", "Services", "Review"].map((text, i) => (
           <li
@@ -267,7 +268,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
           <button
             className="button primary"
             type="submit"
-            disabled={busy || (live && step === 2 && !user)}
+            disabled={busy || (live && step === 2 && !user?.email_confirmed_at)}
           >
             {busy
               ? "Creating…"
@@ -287,7 +288,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
       ) : (
         <DemoNote>
           Use sample details. Registration creates a workspace on this device
-          only. Phone verification is deferred.
+          only.
         </DemoNote>
       )}
     </div>

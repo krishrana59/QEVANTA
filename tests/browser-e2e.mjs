@@ -545,7 +545,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
     Neighborhood: "Market",
     Description: "Neighborhood salon",
     "Public address": "5 Market Road",
-    "Public contact details": "Reception desk",
+    "Business contact phone": "+91 98765 43210",
     "First service": "Haircut",
     "Opening time": "00:00",
     "Closing time": "00:00",

@@ -35,6 +35,16 @@ export function platformTests({
     ).rows[0].phone;
     return call(owner, "invite_staff($1,$2,$3)", [s, "+" + phone, role]);
   }
+  test("email-only owner registers with a public contact number and gains no phone identity", async () => {
+    const id = randomUUID(), contact = "+91 98765 43210";
+    await db().query("insert into auth.users(id,email,email_confirmed_at) values($1,$2,now())", [id,"email-only@example.test"]);
+    const business = await call(id,"onboard_business($1,$2)",[randomUUID(),{...enrollment,contact}]);
+    assert.equal((await call(null,"public_business($1)",[business])).contact,contact);
+    assert.equal((await call(id,"tenant_summary($1)",[business])).role,"owner");
+    await assert.rejects(call(guest,"tenant_summary($1)",[business]),/access/);
+    assert.deepEqual((await db().query("select phone,phone_confirmed_at from auth.users where id=$1",[id])).rows[0],
+      {phone:null,phone_confirmed_at:null});
+  });
   test("onboarding is atomic and repeatable, public profile is scoped, old subscriptions are backfilled", async () => {
     const key = randomUUID(),
       register = () =>
