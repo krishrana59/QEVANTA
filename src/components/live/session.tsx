@@ -10,7 +10,7 @@ import {
 import type { User } from "@supabase/supabase-js";
 import { liveConfigured, supabase } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
-import { ownerCallback, ownerDestination } from "@/lib/owner-auth";
+import { ownerDestination } from "@/lib/owner-auth";
 import { OtpChallenge } from "./otp-challenge";
 const Session = createContext<{ user: User | null; ready: boolean }>({
   user: null,
@@ -22,19 +22,6 @@ export function QueueSession({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     if (!liveConfigured) return;
-    const url = new URL(location.href);
-    const fragment = new URLSearchParams(url.hash.slice(1));
-    if (
-      url.pathname === "/" &&
-      (url.searchParams.has("code") ||
-        url.searchParams.has("token_hash") ||
-        url.searchParams.has("error") ||
-        fragment.has("access_token") ||
-        fragment.has("error"))
-    ) {
-      location.replace(ownerCallback + url.search + url.hash);
-      return;
-    }
     const { data } = supabase().auth.onAuthStateChange((_event, session) =>
       setSession({ user: session?.user ?? null, ready: true }),
     );
@@ -67,15 +54,17 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
     const timer = window.setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [emailLogin]);
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent, resend = false) {
     e.preventDefault();
+    const verifying = sent && !resend;
+    if (busy || (!user && !verifying && emailLogin && wait > 0)) return;
     setBusy(true);
     setError("");
     try {
       const auth = supabase().auth;
       const result = user
         ? await auth.signOut({ scope: "local" })
-        : sent
+        : verifying
           ? await auth.verifyOtp({
               ...(emailLogin
                 ? { email: email.trim(), type: "email" as const }
@@ -85,15 +74,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
             })
           : await auth.signInWithOtp({
               ...(emailLogin ? { email: email.trim() } : { phone }),
-              options: {
-                captchaToken,
-                ...(emailLogin
-                  ? {
-                      emailRedirectTo: new URL(ownerCallback, location.origin)
-                        .href,
-                    }
-                  : {}),
-              },
+              options: { captchaToken },
             });
       if (result.error) {
         if (emailLogin && result.error.status === 429) {
@@ -112,23 +93,30 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
         }
         if (result.error.code === "otp_expired")
           throw new Error(
-            "The code expired or was already used. Request a fresh code.",
+            "The code is incorrect, expired, or already used. Request a fresh code.",
           );
         throw result.error;
       }
       if (
         !user &&
-        sent &&
+        verifying &&
         emailLogin &&
         ["/owner", "/owner/register"].includes(
           location.pathname.replace(/\/$/, ""),
         )
       )
         router.replace(await ownerDestination());
-      if (user || sent) {
+      if (user || verifying) {
         setCode("");
         setSent(false);
-      } else setSent(true);
+      } else {
+        setSent(true);
+        setCode("");
+        if (emailLogin) {
+          sessionStorage.setItem("ql-email-retry", String(Date.now() + 60000));
+          setWait(60);
+        }
+      }
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Unable to verify this request.",
@@ -174,7 +162,8 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
           )}
           {sent && emailLogin && (
             <p role="status">
-              Check your inbox and spam folder for the verification code.
+              Enter the six-digit code from your email. Check your spam folder
+              too.
             </p>
           )}
           {sent ? (
@@ -185,9 +174,16 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
                 autoFocus
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                pattern="[0-9]{4,10}"
+                pattern={emailLogin ? "[0-9]{6}" : "[0-9]{4,10}"}
+                maxLength={emailLogin ? 6 : undefined}
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) =>
+                  setCode(
+                    emailLogin
+                      ? e.target.value.replace(/\D/g, "")
+                      : e.target.value,
+                  )
+                }
               />
             </label>
           ) : emailLogin ? (
@@ -239,14 +235,28 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
                     : "Request SMS code"}
             </button>
             {emailLogin && !sent && (
-              <button className="plain" type="button" disabled={busy}
-                onClick={e => {
+              <button
+                className="plain"
+                type="button"
+                disabled={busy}
+                onClick={(e) => {
                   if (e.currentTarget.form?.reportValidity()) {
                     setError("");
                     setSent(true);
                   }
-                }}>
+                }}
+              >
                 I already have an email code
+              </button>
+            )}
+            {sent && emailLogin && (
+              <button
+                className="plain"
+                type="button"
+                disabled={busy || wait > 0 || (!!sitekey && !captchaToken)}
+                onClick={(e) => submit(e, true)}
+              >
+                Resend code
               </button>
             )}
             {sent && (
@@ -260,7 +270,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
                 }}
               >
                 {emailLogin
-                  ? "Change email or request another code"
+                  ? "Change email"
                   : "Change number or request another code"}
               </button>
             )}

@@ -187,7 +187,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const ownerSession = session(owner, "", "owner@example.test"),
       customerSession = session(customer, "919999999982");
-    let expectedChallenge;
     proxy = http.createServer(async (req, res) => {
       const cors = {
         "access-control-allow-origin": base,
@@ -209,17 +208,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
         if (path.pathname === "/auth/v1/user")
           return req.headers.authorization === "Bearer "+ownerSession.access_token ? json(200,ownerSession.user) : json(401,{msg:"Invalid token"});
-        if (path.searchParams.get("grant_type") === "pkce") {
-          const valid = expectedChallenge && input.auth_code === "owner-link" &&
-            crypto.createHash("sha256").update(input.code_verifier || "").digest("base64url") === expectedChallenge;
-          expectedChallenge = null;
-          return valid ? json(200,ownerSession) : json(400,{msg:"Invalid code verifier"});
-        }
+        if (input.email && input.token === "111111") return json(403,{code:"otp_expired",msg:"Token expired"});
         if (input.email === "limited@example.test") return json(429,{code:"over_email_send_rate_limit",msg:"retry in 60 seconds"});
         if (input.email && path.pathname === "/auth/v1/otp") {
-          const target = new URL(path.searchParams.get("redirect_to"));
-          assert.equal(target.origin+target.pathname,base+"/auth/callback/");
-          expectedChallenge = input.code_challenge;
+          assert.equal(path.searchParams.has("redirect_to"), false);
         }
         if (
           req.method !== "POST" ||
@@ -303,6 +295,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByLabel("Email code for owner@example.test").fill("000000");
     await o.getByRole("button",{name:"Verify code"}).click();
     await o.getByRole("alert").filter({hasText:"Invalid verification code"}).waitFor();
+    await o.getByLabel("Email code for owner@example.test").fill("111111");
+    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByRole("alert").filter({hasText:"expired"}).waitFor();
     await o.getByLabel("Email code for owner@example.test").fill("123456");
     await o.getByRole("button",{name:"Verify code"}).click();
     await o.getByLabel("Business name",{exact:true}).waitFor();
@@ -318,19 +313,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const linkContext = await localContext(browser,{});
     const linkPage = await linkContext.newPage();
     linkPage.setDefaultTimeout(12000);
-    await linkPage.goto(base+"/auth/callback/#error=access_denied&error_code=otp_expired");
-    await linkPage.getByRole("alert").filter({hasText:"expired"}).waitFor();
-    await linkPage.getByRole("link",{name:"Return to owner sign-in"}).click();
+    await linkPage.clock.install();
+    await linkPage.goto(base+"/owner/");
     await linkPage.getByLabel("Business email").fill("owner@example.test");
     await linkPage.getByRole("button",{name:"Request email code"}).click();
-    await linkPage.getByLabel("Email code for owner@example.test").waitFor();
-    const callback = await linkContext.newPage();
-    await callback.goto(base+"/auth/callback/?code=owner-link");
-    await callback.waitForURL(base+"/owner/");
-    await callback.reload();
-    await callback.getByText(/Verified email: owner@example.test/).waitFor();
-    await callback.getByRole("link",{name:"Register a business"}).first().click();
-    await callback.getByLabel("Business name",{exact:true}).waitFor();
+    const otp = linkPage.getByLabel("Email code for owner@example.test");
+    await otp.fill("12345");
+    assert.equal(await otp.evaluate(el=>el.checkValidity()),false);
+    const resend = linkPage.getByRole("button",{name:"Resend code"});
+    assert.ok(await resend.isDisabled());
+    await linkPage.clock.fastForward(61000);
+    await Promise.all([linkPage.waitForResponse(r => r.url().includes("/auth/v1/otp") && r.ok()),resend.click()]);
+    await otp.fill("123456");
+    await linkPage.getByRole("button",{name:"Verify code"}).click();
+    await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
+    await linkPage.reload();
+    await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
     await linkContext.close();
     const limited = await localContext(browser,{});
     const retry = await limited.newPage();

@@ -109,11 +109,15 @@ For the live deployment acceptance check, verify a real SMS code and keep the sa
 
 The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. With a channel enabled and consent recorded, the next worker run processes the corresponding delivery.
 
-## Owner email sign-in on localhost
+## Owner email sign-in
 
-Under Supabase **Authentication ? URL Configuration**, set **Site URL** to `http://127.0.0.1:3000` and add `http://127.0.0.1:3000/auth/callback/` to **Redirect URLs**. Use the same origin in your browser. These values are for local testing. Keep any existing production URL entries for deployed sites.
+In Supabase Authentication, enable Email and Confirm email. Under Email provider settings set Email OTP Length to 6. Under Email Templates update both **Magic Link** and **Confirm signup**. Set the subject to **Your Qevanta verification code** and replace the entire body with:
 
-For both the signup confirmation and magic-link email templates, use `{{ .ConfirmationURL }}` as the sign-in link and optionally show `{{ .Token }}` for manual code entry. Keep email confirmation enabled. Open a fresh link in the same browser profile that requested it. After a rate limit, wait for the Supabase quota to reset before requesting another email.
+~~~html
+<p>Your Qevanta verification code is <strong>{{ .Token }}</strong>.</p>
+~~~
+
+Save both templates. Remove any confirmation link or token-hash URL. Use custom SMTP for pilot recipients. Enter the code in the same Qevanta form; resend becomes available after 60 seconds, subject to the provider quota.
 
 ## Phase 1 demo
 
