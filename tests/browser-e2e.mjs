@@ -206,6 +206,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const input = JSON.parse(body || "{}");
         const path = new URL(req.url,base);
         const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
+        if (path.pathname === "/auth/v1/signup" && !input.email && !input.phone) {
+          const id = crypto.randomUUID();
+          await pg.query("insert into auth.users(id) values($1)",[id]);
+          const browserSession = session(id,"");
+          browserSession.user.is_anonymous = true;
+          return json(200,browserSession);
+        }
         if (path.pathname === "/auth/v1/user")
           return req.headers.authorization === "Bearer "+ownerSession.access_token ? json(200,ownerSession.user) : json(401,{msg:"Invalid token"});
         if (input.email && input.token === "111111") return json(403,{code:"otp_expired",msg:"Token expired"});
@@ -289,7 +296,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     });
     const o = await a.newPage();
     o.setDefaultTimeout(12000);
-    await o.goto(base + "/owner/register/");
+    await o.goto(base + "/owner/");
     await o.getByLabel("Business email").fill("owner@example.test");
     await o.getByRole("button",{name:"Request email code"}).click();
     await o.getByLabel("Email code for owner@example.test").fill("000000");
@@ -513,6 +520,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       1,
     );
     await checkWorkspace(o, p, base, tick, pg, customer);
+    const fresh = await localContext(browser,{});
+    const newOwner = await fresh.newPage();
+    await newOwner.goto(base+"/owner/register/");
+    await newOwner.getByLabel("Business name",{exact:true}).fill("One Click Studio");
+    for (const [label,value] of Object.entries({Neighborhood:"Market",Description:"Tailoring","Public address":"22 Market Road","Business contact phone":"+919000000000","First service":"Fitting"}))
+      await newOwner.getByLabel(label,{exact:true}).fill(value);
+    await newOwner.getByRole("button",{name:"Create workspace"}).click();
+    await newOwner.getByRole("heading",{name:"One Click Studio"}).waitFor();
+    await newOwner.reload();
+    await newOwner.getByRole("heading",{name:"One Click Studio"}).waitFor();
+    await fresh.close();
     console.log(
       "Verified mobile owner and customer notification forms, sandbox worker via signed role and real PostgREST, history and opt-out.",
     );

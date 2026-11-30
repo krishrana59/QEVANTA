@@ -7,10 +7,9 @@ import { businesses, money } from "@/lib/catalog";
 import { registerBusiness } from "@/lib/demo-store";
 import { categories, type Category, type Module } from "@/lib/types";
 import { DemoNote } from "./ui";
-import { PhoneAccess, useQueueSession } from "./live/session";
+import { ensureOwnerSession } from "@/lib/supabase/client";
 import { command } from "@/lib/supabase/client";
 export function Onboarding({ live = false }: { live?: boolean }) {
-  const { user } = useQueueSession();
   const [busy, setBusy] = useState(false);
   const registrationKey = useRef<string | null>(null);
   const router = useRouter();
@@ -40,9 +39,10 @@ export function Onboarding({ live = false }: { live?: boolean }) {
     }
     const id = crypto.randomUUID();
     if (live) {
-      if (!user?.email_confirmed_at || busy) return;
+      if (busy) return;
       setBusy(true);
       try {
+        await ensureOwnerSession();
         registrationKey.current ??= crypto.randomUUID();
         const shop = await command("register_queue_business", {
           shop_name: name.trim(),
@@ -104,8 +104,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
           ? "Register your shop and set up its first queue service."
           : "Build a local demo workspace for your services."}
       </p>
-      {live && <PhoneAccess emailLogin />}
-      {live && user && !user.email_confirmed_at && <p>Sign out and verify your email to register a business.</p>}
+      {live && <p>Keep this browser session to retain access to your workspace.</p>}
       <ol className="stepper">
         {["Business details", "Services", "Review"].map((text, i) => (
           <li
@@ -268,7 +267,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
           <button
             className="button primary"
             type="submit"
-            disabled={busy || (live && step === 2 && !user?.email_confirmed_at)}
+            disabled={busy}
           >
             {busy
               ? "Creating…"

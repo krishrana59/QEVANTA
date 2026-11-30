@@ -112,6 +112,19 @@ export function supabase() {
     },
   ));
 }
+// Reuse an existing owner identity; a fresh browser gets its own private Auth user.
+export async function ensureOwnerSession() {
+  const auth = supabase().auth;
+  const current = await auth.getSession();
+  if (current.error) throw current.error;
+  if (current.data.session) return;
+  const { data, error } = await auth.signInAnonymously();
+  if (error?.code === "anonymous_provider_disabled")
+    throw new Error("Workspace creation is unavailable. The site administrator must enable Anonymous Sign-Ins in Supabase.");
+  if (error) throw error;
+  if (!data.session) throw new Error("Could not start a private workspace session.");
+}
+
 export async function loadDirectory() {
   const { data, error } = await supabase()
     .rpc("queue_directory", {})
