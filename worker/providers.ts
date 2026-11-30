@@ -1,4 +1,3 @@
-import * as webpush from "web-push";
 import { z } from "zod";
 
 export const jobSchema = z.object({
@@ -27,31 +26,9 @@ export function liveChannels(env: Env) {
     return [];
   const channels =
     env.NOTIFICATION_LIVE_CHANNELS?.split(",").map((x) => x.trim()) ?? [];
-  return channels.filter((ch) => {
-    if (ch === "sms")
-      return (
-        env.SMS_PROVIDER === "twilio" &&
-        env.TWILIO_ACCOUNT_SID &&
-        env.TWILIO_AUTH_TOKEN &&
-        env.TWILIO_MESSAGING_SERVICE_SID &&
-        env.NOTIFICATION_PUBLIC_URL
-      );
-    if (ch === "whatsapp")
-      return (
-        env.WA_ACCESS_TOKEN &&
-        env.WA_PHONE_NUMBER_ID &&
-        env.WA_GRAPH_VERSION &&
-        env.WA_LANGUAGE &&
-        env.WA_APP_SECRET &&
-        env.WA_VERIFY_TOKEN
-      );
-    return (
-      ch === "push" &&
-      env.VAPID_PUBLIC_KEY &&
-      env.VAPID_PRIVATE_KEY &&
-      env.VAPID_SUBJECT
-    );
-  });
+  return channels.includes("whatsapp") && env.WA_ACCESS_TOKEN && env.WA_PHONE_NUMBER_ID &&
+    env.WA_GRAPH_VERSION && env.WA_LANGUAGE && env.WA_APP_SECRET && env.WA_VERIFY_TOKEN
+    ? ["whatsapp"] : [];
 }
 export type Outcome = {
   outcome: "sandbox" | "accepted" | "retry" | "failed" | "dead_letter";
@@ -178,122 +155,6 @@ const whatsapp: Adapter = async (job, env, send) => {
     : result("dead_letter", "Missing WhatsApp acknowledgement");
 };
 
-const sms: Adapter = async (job, env, send) => {
-  const {
-    TWILIO_ACCOUNT_SID: account,
-    TWILIO_AUTH_TOKEN: token,
-    TWILIO_MESSAGING_SERVICE_SID: service,
-    NOTIFICATION_PUBLIC_URL: base,
-  } = env;
-  if (env.SMS_PROVIDER !== "twilio" || !account || !token || !service || !base)
-    return result("sandbox", "SMS provider configuration incomplete");
-  const callback = new URL("/hooks/sms", base);
-  if (callback.protocol !== "https:" || !/^AC[0-9a-f]{32}$/i.test(account))
-    return result("failed", "Invalid SMS provider configuration");
-  callback.searchParams.set("job", job.id);
-  const form = new URLSearchParams({
-    To: job.phone,
-    MessagingServiceSid: service,
-    StatusCallback: callback.href,
-  });
-  const sid = templateMap(env.SMS_TEMPLATES_JSON, job.template);
-  // The domestic sender and the exact approved body are registered with Twilio in advance.
-  if (job.phone.startsWith("+91")) {
-    const dltTemplate = templateMap(env.SMS_INDIA_DLT_JSON, job.template);
-    if (!env.SMS_INDIA_ENTITY_ID || !dltTemplate || !sid)
-      return result(
-        "failed",
-        "India DLT registration or approved template missing",
-      );
-    form.set("DltTemplateId", dltTemplate);
-  }
-  if (sid) {
-    form.set("ContentSid", sid);
-    form.set(
-      "ContentVariables",
-      JSON.stringify(
-        Object.fromEntries(parameters(job).map((v, i) => [String(i + 1), v])),
-      ),
-    );
-  } else {
-    form.set(
-      "Body",
-      job.business +
-        " " +
-        job.reference +
-        " — " +
-        labels[job.event] +
-        (job.detail ? " " + job.detail : ""),
-    );
-  }
-  const response = await send(
-    "https://api.twilio.com/2010-04-01/Accounts/" + account + "/Messages.json",
-    {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Authorization:
-          "Basic " + Buffer.from(account + ":" + token).toString("base64"),
-      },
-      body: form,
-    },
-  );
-  const body = await response.json().catch(() => null);
-  if (!response.ok)
-    return httpError(
-      response.status,
-      body?.code,
-      response.headers.get("Retry-After"),
-    );
-  return typeof body?.sid === "string" && body.sid
-    ? result("accepted", null, body.sid)
-    : result("dead_letter", "Missing SMS acknowledgement");
-};
-export function supportedPushEndpoint(endpoint: string) {
-  const url = new URL(endpoint);
-  return (
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    ([
-      "fcm.googleapis.com",
-      "updates.push.services.mozilla.com",
-      "web.push.apple.com",
-    ].includes(url.hostname) ||
-      url.hostname.endsWith(".push.apple.com") ||
-      url.hostname.endsWith(".notify.windows.com") ||
-      url.hostname.endsWith(".push.services.mozilla.com"))
-  );
-}
-const push: Adapter = async (job, env) => {
-  const {
-    VAPID_PUBLIC_KEY: publicKey,
-    VAPID_PRIVATE_KEY: privateKey,
-    VAPID_SUBJECT: subject,
-  } = env;
-  if (!publicKey || !privateKey || !subject)
-    return result("sandbox", "Push keys incomplete");
-  if (!job.subscription || !supportedPushEndpoint(job.subscription.endpoint))
-    return result("failed", "Unsupported push subscription");
-  try {
-    await webpush.sendNotification(
-      job.subscription,
-      JSON.stringify({ tag: job.id }),
-      {
-        TTL: 120,
-        timeout: 10000,
-        vapidDetails: { publicKey, privateKey, subject },
-      },
-    );
-    return result("accepted");
-  } catch (error) {
-    if (error instanceof webpush.WebPushError)
-      return httpError(error.statusCode, null, null);
-    throw error;
-  }
-};
 export async function dispatch(
   job: Job,
   env: Env,
@@ -307,10 +168,11 @@ export async function dispatch(
       .includes(job.channel)
   )
     return result("sandbox", "Recorded in sandbox");
+  if (job.channel !== "whatsapp") return result("failed", "Channel disabled");
   if (!Object.hasOwn(labels, job.event))
     return result("failed", "Unrecognized notification event");
   try {
-    return await { whatsapp, sms, push }[job.channel](job, env, send);
+    return await whatsapp(job, env, send);
   } catch (error) {
     if (error instanceof SyntaxError)
       return result("failed", "Invalid template configuration");

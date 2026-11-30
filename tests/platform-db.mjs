@@ -155,7 +155,7 @@ export function platformTests({
     await assert.rejects(
       call(
         owner,
-        "configure_notifications($1,array['sms'],25,2,15,'standard')",
+        "configure_notifications($1,array['whatsapp'],25,2,15,'standard')",
         [s.id],
       ),
       /plan/,
@@ -181,12 +181,12 @@ export function platformTests({
     );
     await call(
       owner,
-      "configure_notifications($1,array['sms'],10,2,15,'standard')",
+      "configure_notifications($1,array['whatsapp'],10,2,15,'standard')",
       [s.id],
     );
     await call(
       guest,
-      "save_notification_preferences($1,array['sms'],null,null)",
+      "save_notification_preferences($1,array['whatsapp'],null,null)",
       [s.id],
     );
     let rev = 1;
@@ -231,7 +231,7 @@ export function platformTests({
       [lease.job, lease.claim],
     );
     await db().query(
-      "select public.notification_receipt($1,'sms','receipt-test','delivered',null)",
+      "select public.notification_receipt($1,'whatsapp','receipt-test','delivered',null)",
       [lease.job],
     );
     const data = analytics.parse(
@@ -282,12 +282,12 @@ export function platformTests({
     await plan(s.id, "pro");
     await call(
       owner,
-      "configure_notifications($1,array['sms'],10,2,15,'standard')",
+      "configure_notifications($1,array['whatsapp'],10,2,15,'standard')",
       [s.id],
     );
     await call(
       customer,
-      "save_notification_preferences($1,array['sms'],8,null)",
+      "save_notification_preferences($1,array['whatsapp'],8,null)",
       [s.id],
     );
     const id = await join(s, customer);

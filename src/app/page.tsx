@@ -39,9 +39,9 @@ export default function Home() {
               Bengaluru, India
             </span>
             <h1>
-              Skip the line.
+              Less Waiting.
               <br />
-              <em>Keep your time.</em>
+              <em>More Business.</em>
             </h1>
             <p>
               Discover local businesses, join a queue from anywhere,
@@ -134,7 +134,7 @@ export default function Home() {
           )}
         </section>
         <section id="how-it-works" className="how-section">
-          <h2>How QueueLess works</h2>
+          <h2>How Qevanta works</h2>
           <div className="how-grid">
             {[
               {

@@ -82,7 +82,7 @@ before(async () => {
     max: 20,
   });
   await pool.query(`create role authenticated; create role anon; create role service_role; create schema auth;
-   create table auth.users(id uuid primary key,phone text,phone_confirmed_at timestamptz);
+   create table auth.users(id uuid primary key,phone text,phone_confirmed_at timestamptz,email text,email_confirmed_at timestamptz);
    create function auth.jwt() returns jsonb language sql stable as $$select current_setting('request.jwt.claims',true)::jsonb$$;
    create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
    grant usage on schema auth to anon,authenticated;create publication supabase_realtime;`);
@@ -99,6 +99,7 @@ before(async () => {
     await pool.query(await readFile(new URL(file, dir), "utf8"));
   }
   await Promise.all([owner, guest, outsider].map((id) => person(id)));
+  await pool.query("update auth.users set email=$1,email_confirmed_at=now() where id=$2",["owner@example.test",owner]);
 });
 after(async () => {
   try {
@@ -113,6 +114,12 @@ after(async () => {
     await pool?.end();
     await cluster?.stop();
   }
+});
+test("registration requires authenticated confirmed email and OTP", async () => {
+  const sql = "select public.register_order_business('Studio','Market','Boutique & Tailoring',$1) value";
+  await assert.rejects(request(guest,sql,[randomUUID()]), /Verify your email/);
+  await assert.rejects(request(owner,sql,[randomUUID()],"password"), /Verify your email/);
+  await assert.rejects(request(null,sql,[randomUUID()]), /permission denied/);
 });
 test("PostgreSQL publishes committed queue revisions and public responses match the client contract", async () => {
   const s = await shop();

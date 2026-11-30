@@ -74,7 +74,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   let pg, rest, web, proxy, browser, worker;
   const errors = [];
-  function session(id, phone) {
+  function session(id, phone, email = "") {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       sub: id,
@@ -83,7 +83,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       exp: now + 3600,
       iat: now,
       amr: [{ method: "otp", timestamp: now }],
-      phone,
+      phone, email,
     };
     const header =
       Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
@@ -106,8 +106,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         phone,
         aud: "authenticated",
         role: "authenticated",
-        phone_confirmed_at: new Date().toISOString(),
-        app_metadata: { provider: "phone", providers: ["phone"] },
+        email,
+        email_confirmed_at: email ? new Date().toISOString() : undefined,
+        phone_confirmed_at: phone ? new Date().toISOString() : undefined,
+        app_metadata: { provider: email ? "email" : "phone", providers: [email ? "email" : "phone"] },
         user_metadata: {},
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -119,12 +121,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await cluster.start();
     pg = cluster.getPgClient();
     await pg.connect();
-    await pg.query(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key,phone text,phone_confirmed_at timestamptz);
+    await pg.query(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key,phone text,phone_confirmed_at timestamptz,email text,email_confirmed_at timestamptz);
  create function auth.jwt() returns jsonb language sql stable as $$select nullif(current_setting('request.jwt.claims',true),'')::jsonb$$;
  create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
  grant usage on schema auth to anon,authenticated;create publication supabase_realtime;`);
     await pg.query(
-      "insert into auth.users values($1,'919999999981',now()),($2,'919999999982',now())",
+      "insert into auth.users values($1,null,null,'owner@example.test',now()),($2,'919999999982',now(),null,null)",
       [owner, customer],
     );
     for (const file of (await fs.readdir("supabase/migrations")).sort())
@@ -183,8 +185,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       });
       assert.equal(r.status, 200, await r.text());
     }
-    const ownerSession = session(owner, "919999999981"),
+    const ownerSession = session(owner, "", "owner@example.test"),
       customerSession = session(customer, "919999999982");
+    let expectedChallenge;
     proxy = http.createServer(async (req, res) => {
       const cors = {
         "access-control-allow-origin": base,
@@ -202,15 +205,32 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const body = Buffer.concat(parts).toString();
       if (req.url.startsWith("/auth/v1/")) {
         const input = JSON.parse(body || "{}");
+        const path = new URL(req.url,base);
+        const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
+        if (path.pathname === "/auth/v1/user")
+          return req.headers.authorization === "Bearer "+ownerSession.access_token ? json(200,ownerSession.user) : json(401,{msg:"Invalid token"});
+        if (path.searchParams.get("grant_type") === "pkce") {
+          const valid = expectedChallenge && input.auth_code === "owner-link" &&
+            crypto.createHash("sha256").update(input.code_verifier || "").digest("base64url") === expectedChallenge;
+          expectedChallenge = null;
+          return valid ? json(200,ownerSession) : json(400,{msg:"Invalid code verifier"});
+        }
+        if (input.email === "limited@example.test") return json(429,{code:"over_email_send_rate_limit",msg:"retry in 60 seconds"});
+        if (input.email && path.pathname === "/auth/v1/otp") {
+          const target = new URL(path.searchParams.get("redirect_to"));
+          assert.equal(target.origin+target.pathname,base+"/auth/callback/");
+          expectedChallenge = input.code_challenge;
+        }
         if (
           req.method !== "POST" ||
-          input.phone !== "+919999999982" ||
+          !(input.phone === "+919999999982" || input.email === "owner@example.test") ||
+          (req.url.includes("verify") && input.type !== (input.email ? "email" : "sms")) ||
           (req.url.includes("verify") && input.token !== "123456")
         ) {
-          res.writeHead(400, cors).end();
+          res.writeHead(400, {...cors, "content-type":"application/json"}).end(JSON.stringify({msg:"Invalid verification code"}));
           return;
         }
-        const payload = req.url.includes("verify") ? customerSession : {};
+        const payload = req.url.includes("verify") ? (input.email ? ownerSession : customerSession) : {};
         res
           .writeHead(200, { ...cors, "content-type": "application/json" })
           .end(JSON.stringify(payload));
@@ -275,17 +295,59 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const a = await localContext(browser, {
       viewport: { width: 390, height: 844 },
     });
-    await a.addInitScript((s) => {
-      if (!localStorage.getItem("sb-127-auth-token"))
-        localStorage.setItem("sb-127-auth-token", JSON.stringify(s));
-    }, ownerSession);
     const o = await a.newPage();
     o.setDefaultTimeout(12000);
+    await o.goto(base + "/owner/register/");
+    await o.getByLabel("Business email").fill("owner@example.test");
+    await o.getByRole("button",{name:"Request email code"}).click();
+    await o.getByLabel("Email code for owner@example.test").fill("000000");
+    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByRole("alert").filter({hasText:"Invalid verification code"}).waitFor();
+    await o.getByLabel("Email code for owner@example.test").fill("123456");
+    await o.getByRole("button",{name:"Verify code"}).click();
+    await o.getByLabel("Business name",{exact:true}).waitFor();
     await o.goto(base + "/owner/orders/");
     await o.getByLabel("Business name", { exact: true }).fill("Willow Studio");
     await o.getByLabel("Pickup location or neighborhood").fill("Market Street");
     await o.getByLabel("Service category").selectOption("Boutique & Tailoring");
     await o.getByRole("button", { name: "Register service business" }).click();
+    await o.getByRole("button", { name: "Payment Settings" }).click();
+    await o.getByLabel("Business UPI QR image").setInputFiles("public/icon-192.png");
+    await o.getByRole("button", { name: "Save QR" }).click();
+    await o.getByText("Payment QR saved.").waitFor();
+    const linkContext = await localContext(browser,{});
+    const linkPage = await linkContext.newPage();
+    linkPage.setDefaultTimeout(12000);
+    await linkPage.goto(base+"/auth/callback/#error=access_denied&error_code=otp_expired");
+    await linkPage.getByRole("alert").filter({hasText:"expired"}).waitFor();
+    await linkPage.getByRole("link",{name:"Return to owner sign-in"}).click();
+    await linkPage.getByLabel("Business email").fill("owner@example.test");
+    await linkPage.getByRole("button",{name:"Request email code"}).click();
+    await linkPage.getByLabel("Email code for owner@example.test").waitFor();
+    const callback = await linkContext.newPage();
+    await callback.goto(base+"/auth/callback/?code=owner-link");
+    await callback.waitForURL(base+"/owner/");
+    await callback.reload();
+    await callback.getByText(/Verified email: owner@example.test/).waitFor();
+    await callback.getByRole("link",{name:"Register a business"}).first().click();
+    await callback.getByLabel("Business name",{exact:true}).waitFor();
+    await linkContext.close();
+    const limited = await localContext(browser,{});
+    const retry = await limited.newPage();
+    await retry.goto(base+"/owner/");
+    await retry.getByLabel("Business email").fill("limited@example.test");
+    await retry.getByRole("button",{name:"Request email code"}).click();
+    await retry.getByRole("alert").filter({hasText:"limited"}).waitFor();
+    await retry.reload();
+    await retry.getByText(/Retry email requests in/).waitFor();
+    assert.ok(await retry.getByRole("button",{name:"Request email code"}).isDisabled());
+    await retry.getByLabel("Business email").fill("owner@example.test");
+    await retry.getByRole("button",{name:"I already have an email code"}).click();
+    await retry.getByLabel("Email code for owner@example.test").fill("123456");
+    await retry.getByRole("button",{name:"Verify code"}).click();
+    await retry.getByText(/Verified email: owner@example.test/).waitFor();
+    await limited.close();
+
     await o.getByRole("button", { name: "Settings & workflow" }).click();
     await o.getByLabel("Customer contact information").fill("Willow reception");
     await o.getByLabel("Pickup instructions").fill("Collect at counter B");
@@ -296,7 +358,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o
       .getByRole("button", { name: "Notification settings & delivery" })
       .click();
-    await o.getByRole("checkbox", { name: /SMS/ }).check();
+    await o.getByRole("checkbox", { name: /WhatsApp/ }).check();
     await o.getByRole("button", { name: "Save notification settings" }).click();
     const preview = await localContext(browser, {
       viewport: { width: 320, height: 800 },
@@ -313,7 +375,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await prefs
       .getByRole("combobox", { name: /Business/ })
       .selectOption({ index: 1 });
-    await prefs.getByRole("checkbox", { name: /SMS/ }).check();
+    await prefs.getByRole("checkbox", { name: /WhatsApp/ }).check();
     await prefs.getByLabel(/Travel time in minutes/).fill("8");
     await Promise.all([
       prefs.waitForResponse(
@@ -359,9 +421,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await prefs.getByText(/SO-1 .*order created/).waitFor();
     await prefs
       .getByRole("article")
-      .getByText(/SMS .*Sandbox .*recorded only/)
+      .getByText(/WhatsApp .*Sandbox .*recorded only/)
       .waitFor();
-    await prefs.getByRole("checkbox", { name: /SMS/ }).uncheck();
+    await prefs.getByRole("checkbox", { name: /WhatsApp/ }).uncheck();
     await Promise.all([
       prefs.waitForResponse(
         (r) => r.url().includes("save_notification_preferences") && r.ok(),
@@ -398,6 +460,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.getByRole("button", { name: "Track order" }).click();
     await p.getByText("Sleeves prepared", { exact: true }).waitFor();
     await p.getByText("Collect at counter B", { exact: true }).waitFor();
+    await p.getByAltText("Business UPI payment QR code").waitFor();
+    await p.getByLabel("Amount you paid").fill("100.25");
+    await p.getByLabel("UPI transaction reference").fill("TEST-RECEIPT");
+    await p.getByRole("button", {name:"I've Paid"}).click();
+    await p.getByText(/100.25 .*Awaiting Owner Verification/).waitFor();
+    const cashier = await a.newPage();
+    await cashier.goto(base+"/owner/orders/");
+    await cashier.getByRole("button",{name:"Payment Settings"}).click();
+    await cashier.getByText("UPI reference: TEST-RECEIPT").waitFor();
+    await cashier.getByRole("button",{name:"Confirm bank credit"}).click();
+    await cashier.getByText("Payment confirmed.").waitFor();
+    await cashier.close();
+    await p.reload();
+    await p.getByRole("button",{name:"Track order"}).click();
+    await p.getByText(/Remaining balance .*120.25/).waitFor();
+
     assert.equal(await p.getByText("Internal fitting reference").count(), 0);
     assert.equal(
       await p.getByRole("button", { name: "Mark Collected" }).count(),
@@ -436,7 +514,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       ).rows[0].n,
       1,
     );
-    await checkWorkspace(o, p, base, tick, pg, owner);
+    await checkWorkspace(o, p, base, tick, pg, customer);
     console.log(
       "Verified mobile owner and customer notification forms, sandbox worker via signed role and real PostgREST, history and opt-out.",
     );
@@ -462,7 +540,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   process.exitCode = 1;
 });
 
-async function checkWorkspace(ownerPage, customerPage, base, tick, pg, owner) {
+async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) {
   await ownerPage.goto(base + "/owner/register/");
   for (const [label, value] of Object.entries({
     "Business name": "Elm Salon",
@@ -511,7 +589,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, owner) {
   await ownerPage
     .getByRole("button", { name: "Notification settings & delivery" })
     .click();
-  await ownerPage.getByRole("checkbox", { name: /SMS/ }).check();
+  await ownerPage.getByRole("checkbox", { name: /WhatsApp/ }).check();
   await ownerPage
     .getByRole("button", { name: "Save notification settings" })
     .click();
@@ -520,7 +598,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, owner) {
   await customerPage
     .getByRole("button", { name: "Notifications & reminders" })
     .click();
-  await customerPage.getByRole("checkbox", { name: /SMS/ }).check();
+  await customerPage.getByRole("checkbox", { name: /WhatsApp/ }).check();
   await customerPage
     .getByRole("button", { name: "Save my preferences" })
     .click();
@@ -547,10 +625,10 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, owner) {
   await ownerPage.getByRole("button", { name: "Complete & next" }).click();
   await ownerPage.getByText(/Haircut · completed/).waitFor();
   await pg.query("insert into queue_private.platform_admins values ($1)", [
-    owner,
+    adminId,
   ]);
-  await ownerPage.goto(base + "/admin/");
-  await ownerPage.getByRole("heading", { name: "Platform usage" }).waitFor();
+  await customerPage.goto(base + "/admin/");
+  await customerPage.getByRole("heading", { name: "Platform usage" }).waitFor();
   assert.equal(
     (await localRequest("http://127.0.0.1:45825/readyz")).status,
     200,

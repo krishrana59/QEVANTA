@@ -19,13 +19,14 @@ import { ProfileEditor } from "./profile";
 import { ServiceForm } from "../live/configure";
 type Summary = z.infer<typeof summary>;
 export function Workspace() {
+  const invitation = useSearchParams().get("invite");
   return (
     <div className="container page">
       <Link className="back" href="/owner/">
         Owner dashboard
       </Link>
       <h1>Business workspace</h1>
-      <Access>
+      <Access emailLogin={!invitation}>
         <Businesses />
       </Access>
     </div>

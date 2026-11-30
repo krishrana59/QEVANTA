@@ -1,5 +1,4 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import twilio from "twilio";
 import { alertOperations, logEvent, workerReady } from "./operations";
 import { z } from "zod";
 import { dispatch, jobSchema, liveChannels, type Env } from "./providers";
@@ -194,47 +193,6 @@ export async function handle(request: Request, env: Env, rpc: Rpc) {
               sender: m.from,
             });
       }
-  } else if (url.pathname === "/hooks/sms") {
-    if (
-      !env.TWILIO_AUTH_TOKEN ||
-      !env.TWILIO_ACCOUNT_SID ||
-      !env.NOTIFICATION_PUBLIC_URL
-    )
-      return denied();
-    const params = Object.fromEntries(new URLSearchParams(raw.toString()));
-    const canonical = new URL(
-      url.pathname + url.search,
-      env.NOTIFICATION_PUBLIC_URL,
-    ).href;
-    if (
-      !twilio.validateRequest(
-        env.TWILIO_AUTH_TOKEN,
-        request.headers.get("x-twilio-signature") ?? "",
-        canonical,
-        params,
-      ) ||
-      params.AccountSid !== env.TWILIO_ACCOUNT_SID
-    )
-      return denied();
-    if (
-      params.MessageSid &&
-      params.From &&
-      (params.OptOutType === "STOP" ||
-        stops.has(params.Body?.trim().toUpperCase()))
-    )
-      await rpc("notification_stop", {
-        provider_event: params.MessageSid,
-        via: "sms",
-        sender: params.From,
-      });
-    await receipt(
-      rpc,
-      url.searchParams.get("job"),
-      "sms",
-      params.MessageSid,
-      params.MessageStatus,
-      params.ErrorCode,
-    );
   } else return new Response(null, { status: 404 });
   return new Response(null, { status: 204 });
 }

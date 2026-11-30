@@ -11,6 +11,16 @@ export const categories = [
   "Other Services",
 ] as const;
 export type PlatformArgs = {
+  save_upi_qr: { shop: string; image_data: string };
+  upi_dashboard: { shop: string };
+  order_payments: { ticket: string; owner_view: boolean };
+  report_upi_payment: {
+    ticket: string;
+    request_key: string;
+    amount_paise: number;
+    txn_ref: string | null;
+  };
+  review_upi_payment: { shop: string; payment: string; approve: boolean };
   platform_plans: Record<never, never>;
   tenant_workspaces: Record<never, never>;
   tenant_summary: { shop: string };

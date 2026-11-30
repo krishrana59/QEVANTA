@@ -24,14 +24,14 @@ export function LiveOwner() {
   const shop = shops.find((b) => b.id === (chosen || requested)) ?? shops[0];
   return (
     <div className="container page">
-      <span className="eyebrow">Business workspace</span>
+      <span className="eyebrow">Qevanta business workspace</span>
       <div className="section-heading">
         <h1>Owner dashboard</h1>
         <Link className="button secondary" href="/owner/register/">
           Register a business
         </Link>
       </div>
-      <PhoneAccess />
+      <PhoneAccess emailLogin />
       <Link className="button secondary" href="/owner/workspace/">
         Business workspace &amp; plans
       </Link>

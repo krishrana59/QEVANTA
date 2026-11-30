@@ -75,8 +75,8 @@ export function Registration() {
       <Link className="back" href="/owner/">
         Owner dashboard
       </Link>
-      <h1>Register your business</h1>
-      <Access>
+      <h1>Register your business with Qevanta</h1>
+      <Access emailLogin>
         <RegistrationForm />
       </Access>
       <Link className="text-link" href="/owner/register/?queue=1">

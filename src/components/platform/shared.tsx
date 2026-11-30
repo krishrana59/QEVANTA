@@ -17,7 +17,13 @@ export function usePlatformRead<
   );
   return useResource(rpc + query, null, load, false);
 }
-export function Access({ children }: { children: ReactNode }) {
+export function Access({
+  children,
+  emailLogin = false,
+}: {
+  children: ReactNode;
+  emailLogin?: boolean;
+}) {
   const { user, ready } = useQueueSession();
   if (!liveConfigured)
     return (
@@ -28,13 +34,13 @@ export function Access({ children }: { children: ReactNode }) {
     );
   return (
     <>
-      <PhoneAccess />
+      <PhoneAccess emailLogin={emailLogin} />
       {!ready ? (
         <p role="status">Restoring session…</p>
       ) : user ? (
         <div key={user.id}>{children}</div>
       ) : (
-        <p>Verify your phone to continue.</p>
+        <p>Verify your {emailLogin ? "email" : "phone"} to continue.</p>
       )}
     </>
   );

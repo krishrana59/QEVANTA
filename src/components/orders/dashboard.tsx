@@ -8,6 +8,7 @@ import { orderWorkspaces } from "@/lib/orders/api";
 import { PhoneAccess, useQueueSession } from "../live/session";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
+import { PaymentSettings } from "./payments";
 import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
@@ -20,7 +21,7 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
         {owner ? "Owner dashboard" : "My activity"}
       </Link>
       <span className="eyebrow">
-        {owner ? "Business workspace" : "Customer dashboard"}
+        {owner ? "Qevanta business workspace" : "Qevanta customer dashboard"}
       </span>
       <h1>{owner ? "Order management" : "My service orders"}</h1>
       {owner && (
@@ -41,13 +42,13 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
         </div>
       ) : (
         <>
-          <PhoneAccess />
+          <PhoneAccess emailLogin={owner} />
           {!ready ? (
             <p role="status">Restoring session…</p>
           ) : !user ? (
             <p>
               {owner
-                ? "Verify your phone to manage business orders."
+                ? "Verify your email to manage business orders."
                 : "Verify the phone number you gave the business to see your orders."}
             </p>
           ) : owner ? (
@@ -138,6 +139,7 @@ function ShopOrders({
           ["create", "New order"],
           ["settings", "Settings & workflow"],
           ["notifications", "Notifications"],
+          ["payments", "Payment Settings"],
         ]
           .filter(
             ([key]) =>
@@ -157,7 +159,9 @@ function ShopOrders({
             </button>
           ))}
       </nav>
-      {view === "notifications" ? (
+      {view === "payments" ? (
+        <PaymentSettings shop={workspace.business_id} />
+      ) : view === "notifications" ? (
         <Notifications shop={workspace.business_id} owner />
       ) : view === "create" ? (
         <CreateOrderForm
@@ -180,6 +184,7 @@ function ShopOrders({
             key={created ?? "list"}
             shop={workspace.business_id}
             initialOrder={created}
+            ownerPayments={workspace.manager !== false}
           />
         </>
       )}

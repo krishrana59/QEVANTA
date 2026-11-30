@@ -7,7 +7,6 @@ import {
   channelNames,
   notificationData,
   notificationShops,
-  subscribeDevice,
   type NotificationData,
 } from "@/lib/notifications";
 import { useResource } from "./live/use-queue";
@@ -141,15 +140,11 @@ function NotificationForm({
             template_profile: String(f.get("profile")),
           });
         else {
-          const device =
-            enabled.includes("push") && !active.includes("push")
-              ? await subscribeDevice()
-              : null;
           await command("save_notification_preferences", {
             shop,
             enabled,
             travel: minutes ? Number(minutes) : null,
-            device,
+            device: null,
           });
         }
         setSaved(true);
@@ -171,7 +166,7 @@ function NotificationForm({
             ? "Channels offered by this business"
             : "Send me queue and service order updates from this business"}
         </legend>
-        {channel.options.map((ch) => {
+        {(["whatsapp"] as const).map((ch) => {
           const available = d.channels.includes(ch);
           const mode = !d.worker?.recent
             ? "Worker status unknown"
@@ -243,7 +238,7 @@ function NotificationForm({
           </div>
           <p>
             Profiles use the provider templates configured for this workspace.
-            Customers choose their channels separately.
+            Customers must opt in to WhatsApp separately.
           </p>
         </>
       ) : (

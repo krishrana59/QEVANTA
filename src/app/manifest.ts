@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 export const dynamic = "force-static";
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "QueueLess — Local queues and services",
-    short_name: "QueueLess",
+    name: "Qevanta",
+    short_name: "Qevanta",
     id: "/",
-    description: "Find local businesses, join queues and track service orders.",
+    description: "Less Waiting. More Business. Find local businesses, join queues and track service orders.",
     start_url: "/",
     scope: "/",
     display: "standalone",

@@ -53,18 +53,14 @@ test("production configuration requires TLS, worker secrets and an explicit noti
     assert.throws(() => validateWorkerEnv({ ...config, ...options }));
   const env = {
     NOTIFICATION_MODE: "live",
-    NOTIFICATION_LIVE_CHANNELS: "sms",
-    SMS_PROVIDER: "twilio",
-    TWILIO_ACCOUNT_SID: "fixture",
-    TWILIO_AUTH_TOKEN: "fixture",
-    TWILIO_MESSAGING_SERVICE_SID: "fixture",
+    NOTIFICATION_LIVE_CHANNELS: "whatsapp",
     NOTIFICATION_PUBLIC_URL: "https://test.example",
   };
   assert.deepEqual(liveChannels(env), []);
   const job: Job = {
     id: crypto.randomUUID(),
     event: "token_created",
-    channel: "sms",
+    channel: "whatsapp",
     phone: "+12025550122",
     business: "Shop",
     reference: "#1",

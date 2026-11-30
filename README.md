@@ -1,10 +1,12 @@
-# QueueLess
+# [Qevanta](https://github.com/krishrana59/QEVANTA)
 
-QueueLess is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 adds persistent, phone-verified queues on Supabase. The Phase 1 example catalog, saved listings, simulated service orders, local workspaces, and offline fallback are still available.
+**Less Waiting. More Business.** Planned domain: `qevanta.in`.
+
+Qevanta is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 adds persistent, phone-verified queues on Supabase. The Phase 1 example catalog, saved listings, simulated service orders, local workspaces, and offline fallback are still available.
 
 Phase 3 adds live service orders for tailoring, motorcycle repair, appliance repair (including gas stoves), and other service businesses. Owners manage them at `/owner/orders/`. Customers track orders across businesses at `/orders/` using their verified phone number.
 
-Phase 4 adds consent-based WhatsApp, SMS, and optional PWA push notifications. Run the separate notification worker in sandbox to exercise customer reminders, order updates, and delivery history. The deployment guide covers all three new migrations, environment settings, template variables, provider callbacks, and scheduler installation. [Notification setup and operations](docs/notifications.md)
+Phase 4 adds consent-based WhatsApp notifications. Run the separate notification worker in sandbox to exercise customer reminders, order updates, and delivery history. The deployment guide covers all three new migrations, environment settings, template variables, provider callbacks, and scheduler installation. [Notification setup and operations](docs/notifications.md)
 
 Phase 5 adds business profiles and onboarding, phone-bound staff invitations, metered test subscriptions, database-backed analytics, and a restricted platform administration area. Owners manage their business at `/owner/workspace/`. [Production checklist, security findings, verification and restore guide](docs/production-readiness.md)
 
@@ -41,11 +43,11 @@ Use Node.js 22 or newer and npm. Install dependencies with `npm ci`, start `npm 
 
 ## Enable live queues
 
-1. Create a Supabase project. Enable Phone Auth, allow phone sign-ups, require phone confirmation, and configure an SMS provider. Use phone OTP as the authentication method for this app. Keep SMS provider credentials in Supabase. Set appropriate OTP rate limits for your deployment. [Supabase phone sign-in](https://supabase.com/docs/guides/auth/phone-login)
+1. Create a Supabase project. Enable the Email provider, allow new users, and keep Confirm email enabled for owner registration. In the Magic Link email template include the numeric code {{ .Token }}. Configure custom SMTP for pilot recipients outside your Supabase project team. Owner sign-in requires no SMS provider. Customer phone-based tracking separately requires Phone Auth and an SMS provider. Keep SMS provider credentials in Supabase. Set appropriate OTP rate limits for your deployment. [Supabase phone sign-in](https://supabase.com/docs/guides/auth/phone-login)
 2. Apply the SQL files in `supabase/migrations/` to the project in filename order. Each file runs in a transaction. They assume a standard Supabase project with Auth, the Data API, the `anon` and `authenticated` roles, and the default `supabase_realtime` publication. You can use the Supabase SQL editor or the CLI commands below. If your project already has tables with these names, review and reconcile the schema before applying the migrations.
 3. Enable the project's Realtime service. The migration adds `public.queues` to its publication. Limit exposed Data API schemas to the intended public API. Keep `queue_private` and `auth` private.
 4. Copy `.env.example` to `.env.local`. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the same project. The browser only needs the publishable key. Restart the dev server or rebuild the static export after setting these values.
-5. Open **For business → Register a business**. Verify the owner's phone, enter shop details, and create the first service. In the owner dashboard, set hours, timezone, provider count, capacity, and grace period. Open the queue when ready.
+5. Open **For business → Register a business**. Verify the owner's email, enter shop details, and create the first service. In the owner dashboard, set hours, timezone, provider count, capacity, and grace period. Open the queue when ready.
 6. Use **Show QR code** to download a PNG, print a counter sign, or open the public queue page. For customers on other devices, build and host `out/` at a customer-accessible HTTPS origin before printing codes. A localhost QR points back to the scanning device.
 
 For CLI-based migrations, initialize CLI configuration once if needed, then run:
@@ -106,6 +108,12 @@ The tests start a disposable PostgreSQL cluster on loopback, install an Auth rol
 For the live deployment acceptance check, verify a real SMS code and keep the same queue open on two independent devices. Confirm that owner actions update the customer page and that refresh restores the active token. Production builds export `out/` for static hosting with directory indexes. The service worker supplies an offline fallback. Queue mutations require connectivity.
 
 The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. With a channel enabled and consent recorded, the next worker run processes the corresponding delivery.
+
+## Owner email sign-in on localhost
+
+Under Supabase **Authentication ? URL Configuration**, set **Site URL** to `http://127.0.0.1:3000` and add `http://127.0.0.1:3000/auth/callback/` to **Redirect URLs**. Use the same origin in your browser. These values are for local testing. Keep any existing production URL entries for deployed sites.
+
+For both the signup confirmation and magic-link email templates, use `{{ .ConfirmationURL }}` as the sign-in link and optionally show `{{ .Token }}` for manual code entry. Keep email confirmation enabled. Open a fresh link in the same browser profile that requested it. After a rate limit, wait for the Supabase quota to reset before requesting another email.
 
 ## Phase 1 demo
 

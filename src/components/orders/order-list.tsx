@@ -10,6 +10,7 @@ import {
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
 import { EmptyState } from "../ui";
+import { OrderPayment } from "./payments";
 import { OrderDetailPanel } from "./order-detail";
 const initial: OrderFilters = {
   search_text: "",
@@ -21,9 +22,11 @@ const initial: OrderFilters = {
 export function OrderList({
   shop,
   initialOrder = null,
+  ownerPayments = false,
 }: {
   shop: string | null;
   initialOrder?: string | null;
+  ownerPayments?: boolean;
 }) {
   const [filters, setFilters] = useState(initial);
   const [selected, setSelected] = useState(initialOrder);
@@ -59,6 +62,13 @@ export function OrderList({
           id={selected}
           onChange={r.refresh}
         />
+        {(!shop || ownerPayments) && (
+          <OrderPayment
+            key={"payment-" + selected}
+            ticket={selected}
+            owner={Boolean(shop)}
+          />
+        )}
       </div>
     );
   return (

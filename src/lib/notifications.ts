@@ -86,24 +86,3 @@ export async function notificationShops() {
     .array(z.object({ id: z.uuid(), name: z.string(), area: z.string() }))
     .parse(data);
 }
-export async function subscribeDevice() {
-  const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-  if (!key || !("serviceWorker" in navigator) || !("PushManager" in window))
-    throw new Error(
-      "Device notifications require a supported browser and a configured push key.",
-    );
-  if ((await Notification.requestPermission()) !== "granted")
-    throw new Error(
-      "Device notification permission is required for this channel.",
-    );
-  await navigator.serviceWorker.register("/sw.js");
-  const registration = await navigator.serviceWorker.ready;
-  const previous = await registration.pushManager.getSubscription();
-  const subscription =
-    previous ??
-    (await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: key,
-    }));
-  return subscription.toJSON();
-}

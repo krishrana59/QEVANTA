@@ -6,4 +6,5 @@ out/
 *.tsbuildinfo
 .sites/
 *.log
-
+.vercel/
+supabase/.temp/

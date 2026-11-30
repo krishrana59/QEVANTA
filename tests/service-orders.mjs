@@ -83,6 +83,70 @@ export function orderTests({
       { category: "Tailors", orders: "Boutique & Tailoring" },
     ]);
   });
+  test("manual UPI claims require bank verification and serialize partial collections per business", async () => {
+    const shopId = (await shop()).id,
+      otherShop = (await shop()).id;
+    const order = await create(shopId, await fields()),
+      key = randomUUID();
+    const qr =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF9sAAAAASUVORK5CYII=";
+    const save = (actor, image) =>
+      request(actor, "select public.save_upi_qr($1,$2)", [shopId, image]);
+    const report = (actor, k, amount, ref) =>
+      request(actor, "select public.report_upi_payment($1,$2,$3,$4)", [
+        order,
+        k,
+        amount,
+        ref,
+      ]);
+    const review = (actor, shop, k, ok) =>
+      request(actor, "select public.review_upi_payment($1,$2,$3)", [
+        shop,
+        k,
+        ok,
+      ]);
+    const ledger = (actor, own = false) =>
+      request(actor, "select public.order_payments($1,$2) value", [order, own]);
+    const revenue = () =>
+      request(owner, "select public.upi_dashboard($1) value", [shopId]);
+    await assert.rejects(save(guest, qr));
+    await assert.rejects(save(owner, "aGVsbG8="));
+    await save(owner, qr);
+    assert.equal((await ledger(guest)).qr, qr);
+    await assert.rejects(ledger(outsider));
+    await assert.rejects(ledger(guest, true));
+    await assert.rejects(report(outsider, key, 50000, "UTR1"));
+    await Promise.all([
+      report(guest, key, 50000, "UTR1"),
+      report(guest, key, 50000, "UTR1"),
+    ]);
+    assert.equal((await ledger(guest)).balance, 125040);
+    assert.equal((await revenue()).today, 25010);
+    await assert.rejects(review(guest, shopId, key, true));
+    await assert.rejects(review(owner, otherShop, key, true));
+    await Promise.all([
+      review(owner, shopId, key, true),
+      review(owner, shopId, key, true),
+    ]);
+    assert.equal((await read(guest, null, order)).balance_paise, 75040);
+    assert.equal((await ledger(owner, true)).history[0].verifier, owner);
+    assert.equal((await ledger(guest)).history[0].verifier, null);
+    const duplicate = randomUUID();
+    await report(guest, duplicate, 100, "utr1");
+    await assert.rejects(review(owner, shopId, duplicate, true));
+    await review(owner, shopId, duplicate, false);
+    await assert.rejects(report(guest, randomUUID(), 75041, null));
+    const final = randomUUID();
+    await report(guest, final, 75040, null);
+    await review(owner, shopId, final, true);
+    const summary = await revenue();
+    assert.deepEqual(
+      [summary.today, summary.month, summary.total],
+      [150050, 150050, 150050],
+    );
+    assert.equal(summary.pending.length, 0);
+    assert.equal((await ledger(guest)).balance, 0);
+  });
   test("atomic creation, exact balances, multiple orders, safe retries and input rollback", async () => {
     const s = (await shop()).id,
       p = await fields(),
@@ -232,6 +296,7 @@ export function orderTests({
     );
   });
   test("order-only shop registration has its own workflows, contact and pickup instructions", async () => {
+    await db().query("update auth.users set email=$1,email_confirmed_at=now() where id=$2",["repair@example.test",outsider]);
     const key = randomUUID();
     const register = () =>
       request(

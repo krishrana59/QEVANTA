@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import twilio from "twilio";
-import { dispatch, supportedPushEndpoint, type Job } from "../worker/providers";
+import { dispatch, type Job } from "../worker/providers";
 import { handle, runBatch } from "../worker/handlers";
 
 const job: Job = {
   id: randomUUID(),
-  channel: "sms",
+  channel: "whatsapp",
   phone: "+12025550123",
   subscription: null,
   business: "Local shop",
@@ -20,10 +19,6 @@ const env = {
   NOTIFICATION_MODE: "live",
   NOTIFICATION_LIVE_APPROVED: "true",
   NOTIFICATION_LIVE_CHANNELS: "sms,whatsapp,push",
-  SMS_PROVIDER: "twilio",
-  TWILIO_ACCOUNT_SID: "AC" + "1".repeat(32),
-  TWILIO_MESSAGING_SERVICE_SID: "MG" + "2".repeat(32),
-  TWILIO_AUTH_TOKEN: "fixture",
   NOTIFICATION_PUBLIC_URL: "https://example.test",
   WA_ACCESS_TOKEN: "fixture",
   WA_APP_SECRET: "secret",
@@ -53,24 +48,22 @@ test("missing credentials and sandbox never make an external request", async () 
   }
   assert.equal(requests, 0);
 });
-for (const channel of ["sms", "whatsapp"] as const)
+
   test(
-    channel +
+    "whatsapp" +
       " validates submission, rate limits, permanent errors, and ambiguous responses",
     async () => {
-      const j = { ...job, channel };
+      const j = job;
       let body = "";
       const ok = await dispatch(j, env, async (_url, options) => {
         body = String(options?.body);
         return Response.json(
-          channel === "sms"
-            ? { sid: "SM123" }
-            : { messages: [{ id: "wamid.123" }] },
+          { messages: [{ id: "wamid.123" }] },
         );
       });
       assert.ok(body.includes(job.id));
       assert.equal(ok.outcome, "accepted");
-      if (channel === "whatsapp") assert.match(body, /queue_called/);
+      assert.match(body, /queue_called/);
       const limited = await dispatch(
         j,
         env,
@@ -107,46 +100,6 @@ for (const channel of ["sms", "whatsapp"] as const)
       );
     },
   );
-test("India route requires registered templates; push restricts remote endpoints", async () => {
-  const r = await dispatch(
-    { ...job, phone: "+919000000000" },
-    env,
-    async () => {
-      throw Error();
-    },
-  );
-  assert.equal(r.outcome, "failed");
-  assert.match(r.problem!, /DLT/);
-  const registered = await dispatch(
-    { ...job, phone: "+919000000000" },
-    {
-      ...env,
-      SMS_INDIA_ENTITY_ID: "registered-entity",
-      SMS_INDIA_DLT_JSON: JSON.stringify({
-        [job.template]: "registered-template",
-      }),
-      SMS_TEMPLATES_JSON: JSON.stringify({ [job.template]: "HX-template" }),
-    },
-    async (_url, options) => {
-      const fields = new URLSearchParams(String(options?.body));
-      assert.equal(fields.get("DltTemplateId"), "registered-template");
-      assert.equal(fields.get("ContentSid"), "HX-template");
-      assert.equal(fields.has("Body"), false);
-      return Response.json({ sid: "SM-accepted" });
-    },
-  );
-  assert.equal(registered.outcome, "accepted");
-  assert.ok(
-    supportedPushEndpoint("https://fcm.googleapis.com/fcm/send/device"),
-  );
-  for (const url of [
-    "http://localhost",
-    "https://127.0.0.1/a",
-    "https://fcm.googleapis.com.example.org",
-    "https://fcm.googleapis.com:4321/",
-  ])
-    assert.equal(supportedPushEndpoint(url), false);
-});
 test("Meta challenge, raw HMAC, sender scoping, delivery callbacks and STOP", async () => {
   const calls: unknown[][] = [];
   const rpc = async (name: string, args: Record<string, unknown>) => {
@@ -202,41 +155,9 @@ test("Meta challenge, raw HMAC, sender scoping, delivery callbacks and STOP", as
   ]);
   assert.equal(calls[1][0], "notification_stop");
 });
-test("Twilio signatures cover the public URL, account and form fields", async () => {
-  const url = env.NOTIFICATION_PUBLIC_URL + "/hooks/sms?job=" + job.id;
-  const fields = {
-    MessageStatus: "undelivered",
-    AccountSid: env.TWILIO_ACCOUNT_SID,
-    MessageSid: "SM123",
-    ErrorCode: "30003",
-  };
-  const sig = twilio.getExpectedTwilioSignature(
-    env.TWILIO_AUTH_TOKEN,
-    url,
-    fields,
-  );
-  const calls: unknown[] = [];
-  const rpc = async (_name: string, args: Record<string, unknown>) => {
-    calls.push(args);
-    return null;
-  };
-  const req = (signature: string) =>
-    new Request(url, {
-      method: "POST",
-      headers: { "x-twilio-signature": signature },
-      body: new URLSearchParams(fields),
-    });
-  assert.equal((await handle(req("bad"), env, rpc)).status, 403);
-  assert.equal((await handle(req(sig), env, rpc)).status, 204);
-  assert.deepEqual(calls, [
-    {
-      job: job.id,
-      via: "sms",
-      delivery: "failed",
-      provider_ref: "SM123",
-      problem: "Provider code 30003",
-    },
-  ]);
+test("retired channels cannot dispatch even with live approval", async () => {
+  for (const channel of ["sms","push"] as const)
+    assert.equal((await dispatch({...job, channel}, env, async () => assert.fail("network call"))).outcome, "failed");
 });
 test("scheduler requires a bearer secret and records sandbox dispositions", async () => {
   const names: string[] = [];

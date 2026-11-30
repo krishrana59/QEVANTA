@@ -11,13 +11,13 @@ export function notificationTests({
   act,
   serve,
 }) {
-  const configure = (id, channels = ["sms"], actor = owner) =>
+  const configure = (id, channels = ["whatsapp"], actor = owner) =>
     request(
       actor,
       "select public.configure_notifications($1,$2,10,2,15,'standard')",
       [id, channels],
     );
-  const consent = (u, id, channels = ["sms"], travel = null, method = "otp") =>
+  const consent = (u, id, channels = ["whatsapp"], travel = null, method = "otp") =>
     request(
       u,
       "select public.save_notification_preferences($1,$2,$3,null)",
@@ -56,7 +56,7 @@ export function notificationTests({
     ]);
   const receipt = (id, state) =>
     db().query(
-      "select public.notification_receipt($1,'sms','SM-notice',$2,null)",
+      "select public.notification_receipt($1,'whatsapp','SM-notice',$2,null)",
       [id, state],
     );
   test("verified channel consent, opt-out evidence, isolation and worker-only access", async () => {
@@ -64,16 +64,18 @@ export function notificationTests({
       other = await shop(),
       u = await person(),
       stranger = await person();
-    await configure(s.id, ["sms", "whatsapp"]);
+    await assert.rejects(configure(s.id, ["sms"]), /whatsapp_settings_only/);
+    await configure(s.id, ["whatsapp"]);
+    await assert.rejects(consent(u, s.id, ["sms"]), /whatsapp_consent_only/);
     await configure(other.id);
-    await assert.rejects(consent(u, s.id, ["sms"], null, "password"), /Verify/);
-    await assert.rejects(configure(s.id, ["sms"], stranger), /owner/);
+    await assert.rejects(consent(u, s.id, ["whatsapp"], null, "password"), /Verify/);
+    await assert.rejects(configure(s.id, ["whatsapp"], stranger), /owner/);
     await consent(u, s.id);
     await join(s, u);
     await join(other, u);
     assert.deepEqual(
       (await rows(s.id)).map((r) => r.channel),
-      ["sms"],
+      ["whatsapp"],
     );
     assert.equal((await rows(other.id)).length, 0);
     const view = (actor, b, ownerView) =>
@@ -115,7 +117,7 @@ export function notificationTests({
       first = await person(),
       next = await person();
     await configure(s.id);
-    await consent(next, s.id, ["sms"], 15);
+    await consent(next, s.id, ["whatsapp"], 15);
     const lead = await join(s, first),
       t = await join(s, next);
     await scan(s.id);
@@ -272,6 +274,13 @@ export function notificationTests({
         },
       ],
     );
+    const claimConfirmation = (recipient) => db().query(
+      "select * from public.claim_whatsapp_confirmation($1,$2)", [id, recipient]);
+    assert.equal((await claimConfirmation("+12025550000")).rowCount, 0);
+    const testLease = (await claimConfirmation(phone)).rows[0];
+    assert.equal((await prepare(testLease)).channel, "whatsapp");
+    await finish(testLease, "sandbox");
+    assert.equal((await claimConfirmation(phone)).rowCount, 0);
     await scan(s.id);
     let events = (await rows(s.id)).map((r) => r.event_type);
     assert.ok(
@@ -294,7 +303,7 @@ export function notificationTests({
     ])
       assert.equal(events.filter((e) => e === kind).length, 1);
     const stop = () =>
-      db().query("select public.notification_stop('STOP-id','sms',$1)", [
+      db().query("select public.notification_stop('STOP-id','whatsapp',$1)", [
         phone,
       ]);
     await stop();
@@ -305,6 +314,6 @@ export function notificationTests({
       "select public.notification_dashboard($1,false) value",
       [s.id],
     );
-    assert.deepEqual(dashboard.consent, ["sms"]);
+    assert.deepEqual(dashboard.consent, ["whatsapp"]);
   });
 }

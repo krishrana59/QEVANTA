@@ -102,6 +102,14 @@ export function supabase() {
   return (browserClient ??= createClient<Database>(
     config.url,
     config.publishableKey,
+    {
+      auth: {
+        flowType: "pkce",
+        detectSessionInUrl: false,
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    },
   ));
 }
 export async function loadDirectory() {

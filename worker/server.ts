@@ -34,7 +34,6 @@ const server = createServer(
         ![
           "/run",
           "/hooks/whatsapp",
-          "/hooks/sms",
           "/healthz",
           "/readyz",
         ].includes(url.pathname)

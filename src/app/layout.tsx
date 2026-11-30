@@ -14,13 +14,13 @@ import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import Link from "next/link";
 export const metadata: Metadata = {
   title: {
-    default: "QueueLess — Your neighborhood, without the wait",
-    template: "%s | QueueLess",
+    default: "Qevanta — Less Waiting. More Business.",
+    template: "%s | Qevanta",
   },
   description:
-    "Discover local businesses, explore sample queues, and track service orders with QueueLess.",
+    "Discover local businesses, explore sample queues, and track service orders with Qevanta.",
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
+  icons: { icon: "/qevanta-icon.svg", apple: "/icon-192.png" },
 };
 export const viewport: Viewport = { themeColor: "#f7d563" };
 export default function RootLayout({
@@ -42,7 +42,7 @@ export default function RootLayout({
               <Brand />
               <span>
                 {getSupabasePublicConfig()
-                  ? "QueueLess · Local business queues"
+                  ? "Qevanta · Less Waiting. More Business."
                   : "Demo · Simulated experience"}
               </span>
               <Link href="/owner/register/">Register a business</Link>

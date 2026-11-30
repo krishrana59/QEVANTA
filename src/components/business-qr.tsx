@@ -49,7 +49,7 @@ export function PrintableQr({
   function download() {
     if (!canvas.current) return;
     const link = document.createElement("a");
-    link.download = "QueueLess-" + name + ".png";
+    link.download = "Qevanta-" + name + ".png";
     link.href = canvas.current.toDataURL("image/png");
     link.click();
   }
@@ -67,7 +67,7 @@ export function PrintableQr({
     }
     const title = doc.createElement("h1");
     title.textContent = name;
-    doc.title = name + " · QueueLess";
+    doc.title = name + " · Qevanta";
     const img = doc.createElement("img");
     img.width = 320;
     img.height = 320;

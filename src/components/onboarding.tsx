@@ -104,7 +104,7 @@ export function Onboarding({ live = false }: { live?: boolean }) {
           ? "Register your shop and set up its first queue service."
           : "Build a local demo workspace for your services."}
       </p>
-      {live && <PhoneAccess />}
+      {live && <PhoneAccess emailLogin />}
       <ol className="stepper">
         {["Business details", "Services", "Review"].map((text, i) => (
           <li
