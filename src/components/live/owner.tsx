@@ -15,12 +15,17 @@ import {
 import { QueueSettings } from "./configure";
 import { PrintableQr } from "../business-qr";
 import { Notifications } from "../notifications";
+import { Workspace } from "../platform/workspace";
 export function LiveOwner() {
+  const business = useSearchParams().get("business");
+  return business ? <QueueDesk /> : <Workspace />;
+}
+function QueueDesk() {
   const { user } = useQueueSession();
   const result = useDirectory();
   const [chosen, setChosen] = useState("");
   const requested = useSearchParams().get("business");
-  const shops = result.data?.filter((b) => b.owned) ?? [];
+  const shops = result.data?.filter((b) => b.owned && b.state) ?? [];
   const shop = shops.find((b) => b.id === (chosen || requested)) ?? shops[0];
   return (
     <div className="container page">
@@ -34,12 +39,6 @@ export function LiveOwner() {
       <PhoneAccess emailLogin />
       <Link className="button secondary" href="/owner/workspace/">
         Business workspace &amp; plans
-      </Link>
-      <Link
-        className="button secondary"
-        href={shop ? "/owner/orders/?business=" + shop.id : "/owner/orders/"}
-      >
-        Manage service orders
       </Link>
       {user && !user.is_anonymous && (
         <>

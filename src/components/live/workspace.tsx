@@ -40,7 +40,7 @@ function ModeTabs({ live, demo }: { live: ReactNode; demo: ReactNode }) {
       <div className="container mode-strip">
         <nav aria-label="Workspace mode" className="tabs mode-tabs">
           <Link aria-current={!examples ? "page" : undefined} href={path}>
-            Live queues
+            {path.startsWith("/owner") ? "Live workspace" : "Live queues"}
           </Link>
           <Link
             aria-current={examples ? "page" : undefined}

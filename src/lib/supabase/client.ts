@@ -7,15 +7,6 @@ import type { NotificationCommands } from "../notifications";
 import type { PlatformArgs } from "../platform";
 type CommandArgs = OrderCommands &
   NotificationCommands & {
-    register_queue_business: {
-      shop_name: string;
-      area_name: string;
-      category_name: string;
-      service_name: string;
-      service_minutes: number;
-      service_price: number;
-      registration_key: string;
-    };
     configure_queue: {
       shop: string;
       max_capacity: number;
@@ -62,11 +53,9 @@ type Database = {
       [K in keyof CommandArgs]: RpcSpec<
         CommandArgs[K],
         K extends
-          | "register_queue_business"
           | "save_queue_service"
           | "join_contact_queue"
           | "join_queue"
-          | "register_order_business"
           | "create_service_order"
           | "change_service_order"
           | "save_order_workflow"
@@ -164,11 +153,9 @@ export async function command<K extends keyof CommandArgs>(
     );
   if (
     [
-      "register_queue_business",
       "save_queue_service",
       "join_contact_queue",
       "join_queue",
-      "register_order_business",
       "create_service_order",
       "change_service_order",
       "save_order_workflow",

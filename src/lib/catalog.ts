@@ -54,7 +54,7 @@ const listings: Listing[] = [
   [
     "thread-and-form",
     "Thread & Form",
-    "Boutiques",
+    "Boutique & Tailoring",
     "Jayanagar",
     "boutique",
     "Thoughtfully made everyday clothing and personal fittings in a small independent studio.",
@@ -84,7 +84,7 @@ const listings: Listing[] = [
   [
     "hem-house",
     "Hem House",
-    "Tailors",
+    "Boutique & Tailoring",
     "Jayanagar",
     "tailor",
     "A family tailoring studio for made-to-measure essentials and precise alterations.",
@@ -212,7 +212,7 @@ export const initialState: DemoState = {
   ],
 };
 export function businessHref(b: Business) {
-  if (b.source === "live") return "/queue/?shop=" + encodeURIComponent(b.id);
+  if (b.source === "live") return (b.modules.includes("queue") ? "/queue/?shop=" : "/shop/?business=") + encodeURIComponent(b.id);
   return catalog.find(b.id)
     ? "/businesses/" + b.id + "/"
     : "/businesses/local/?id=" + encodeURIComponent(b.id);

@@ -12,7 +12,7 @@ import { PaymentSettings } from "./payments";
 import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
-import { RegisterOrderShop, OrderSettings } from "./settings";
+import { OrderSettings } from "./settings";
 export function OrderDashboard({ owner = false }: { owner?: boolean }) {
   const { user, ready } = useQueueSession();
   return (
@@ -68,15 +68,12 @@ function OwnerOrders() {
   const r = useResource("order-workspaces", null, orderWorkspaces, false);
   const requested = useSearchParams().get("business");
   const [chosen, setChosen] = useState("");
-  const [register, setRegister] = useState(false);
-  const [registered, setRegistered] = useState(false);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
   if (!r.data) return <p role="status">Loading order workspaces…</p>;
   const current =
     r.data.find((w) => w.business_id === (chosen || requested)) ?? r.data[0];
   return (
     <>
-      {registered && <p role="status">Service business registered.</p>}
       {current && (
         <div className="workspace-bar">
           <label>
@@ -85,7 +82,6 @@ function OwnerOrders() {
               value={current.business_id}
               onChange={(e) => {
                 setChosen(e.target.value);
-                setRegister(false);
               }}
             >
               {r.data.map((w) => (
@@ -95,24 +91,10 @@ function OwnerOrders() {
               ))}
             </select>
           </label>
-          <button
-            className="button secondary"
-            onClick={() => setRegister(!register)}
-          >
-            {register ? "Close registration" : "Register another business"}
-          </button>
         </div>
       )}
-      {register || !current ? (
-        <RegisterOrderShop
-          onCreated={(id) => {
-            setChosen(id);
-            setRegistered(true);
-            setRegister(false);
-            r.refresh();
-          }}
-        />
-      ) : (
+      <Link className="text-link" href="/owner/register/">Register a business</Link>
+      {current && (
         <ShopOrders
           key={current.business_id}
           workspace={current}

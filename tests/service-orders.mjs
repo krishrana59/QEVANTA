@@ -79,8 +79,8 @@ export function orderTests({
       )
     ).rows;
     assert.deepEqual(rows, [
-      { category: "Boutiques", orders: "Boutique & Tailoring" },
-      { category: "Tailors", orders: "Boutique & Tailoring" },
+      { category: "Boutique & Tailoring", orders: "Boutique & Tailoring" },
+      { category: "Boutique & Tailoring", orders: "Boutique & Tailoring" },
     ]);
   });
   test("manual UPI claims require bank verification and serialize partial collections per business", async () => {
@@ -301,7 +301,7 @@ export function orderTests({
     const register = () =>
       request(
         outsider,
-        "select public.register_order_business('Fix House','Market','Appliance Repair',$1) value",
+        "select public.onboard_business($1,jsonb_build_object('name','Fix House','address','Market','owner_name','Test Owner','contact','9999999999','category','Appliance Repair','service','Haircut','minutes','20','opens','00:00','closes','00:00','zone','UTC')) value",
         [key],
       );
     const id = await register();
@@ -311,7 +311,7 @@ export function orderTests({
         outsider,
         "select public.register_queue_business('Invalid','Market',null,'Service',10,1)",
       ),
-      /queue business category/,
+      /permission denied/,
     );
     await request(
       outsider,
@@ -338,7 +338,7 @@ export function orderTests({
     );
     assert.equal((await read(guest, null, order)).pickup, "Counter B");
     assert.ok(
-      !(await request(null, "select public.queue_directory() value")).some(
+      (await request(null, "select public.queue_directory() value")).some(
         (b) => b.id === id,
       ),
     );

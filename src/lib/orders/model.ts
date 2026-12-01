@@ -109,12 +109,6 @@ export type OrderChange =
       details: { visibility: "internal" | "customer"; body: string };
     };
 export type OrderCommands = {
-  register_order_business: {
-    shop_name: string;
-    area_name: string;
-    category_name: OrderCategory;
-    request_key: string;
-  };
   configure_order_business: {
     shop: string;
     category_name: OrderCategory;

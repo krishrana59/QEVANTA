@@ -49,9 +49,11 @@ export function OwnerDashboard() {
       <p className="lead">
         Manage the queue and service orders for a sample business.
       </p>
-      <Link className="text-link" href="/owner/orders/">
-        Open live order management
-      </Link>
+      {b.modules.includes("orders") && (
+        <Link className="text-link" href="/owner/orders/">
+          Open live order management
+        </Link>
+      )}
       <div className="workspace-bar">
         <label>
           Business workspace
@@ -94,13 +96,19 @@ export function OwnerDashboard() {
             value: entries.filter((a) => a.status === "Completed").length,
             Icon: CheckCircle2,
           },
-        ].map(({ name, value, Icon }) => (
-          <div className="metric" key={name}>
-            <Icon size={21} />
-            <span>{name}</span>
-            <strong>{value}</strong>
-          </div>
-        ))}
+        ]
+          .filter((metric) =>
+            metric.Icon === Clock3
+              ? b.modules.includes("queue")
+              : metric.Icon !== PackageCheck || b.modules.includes("orders"),
+          )
+          .map(({ name, value, Icon }) => (
+            <div className="metric" key={name}>
+              <Icon size={21} />
+              <span>{name}</span>
+              <strong>{value}</strong>
+            </div>
+          ))}
       </div>
       <div className="section-heading">
         <h2>Service desk</h2>

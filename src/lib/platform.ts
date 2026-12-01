@@ -2,7 +2,8 @@ import { z } from "zod";
 import { supabase } from "./supabase/client";
 import { serviceSchema } from "./queue/model";
 export const categories = [
-  "Barber & Salon",
+  "Barber",
+  "Salon",
   "Boutique & Tailoring",
   "Bike & Motorcycle Repair",
   "Appliance Repair",
@@ -10,6 +11,21 @@ export const categories = [
   "Restaurant",
   "Other Services",
 ] as const;
+export const discoveryCategory = {
+  Barber: "Barbershops",
+  Salon: "Salons",
+  Clinic: "Clinics",
+  Restaurant: "Restaurants",
+  "Boutique & Tailoring": "Boutique & Tailoring",
+  "Bike & Motorcycle Repair": "Bike repair",
+  "Appliance Repair": "Appliance repair",
+  "Other Services": "Other Services",
+} as const satisfies Record<
+  (typeof categories)[number],
+  import("./types").Category
+>;
+export const usesQueue = (category: string) =>
+  ["Barber", "Salon", "Clinic", "Restaurant"].includes(category);
 export type PlatformArgs = {
   save_upi_qr: { shop: string; image_data: string };
   upi_dashboard: { shop: string };
@@ -31,8 +47,8 @@ export type PlatformArgs = {
     about: string;
     street: string;
     contact_info: string;
-    opens_at: string;
-    closes_at: string;
+    opens_at: string | null;
+    closes_at: string | null;
     zone: string;
   };
   business_analytics: { shop: string; days: number };
@@ -66,8 +82,9 @@ export const profile = z.object({
   contact: z.string(),
   queue: z.boolean(),
   suspended: z.boolean(),
-  opens: z.string(),
-  closes: z.string(),
+  has_queue: z.boolean().optional(),
+  opens: z.string().nullable(),
+  closes: z.string().nullable(),
   zone: z.string(),
   services: z.array(z.object({ name: z.string(), minutes: z.number() })),
 });
@@ -83,6 +100,7 @@ export const summary = z.object({
   staff: z.array(
     z.object({ id: z.uuid(), role, suffix: z.string().nullable() }),
   ),
+  has_orders: z.boolean().optional(),
   checklist: z.record(z.string(), z.boolean()),
 });
 const metric = z.number().nullable(),

@@ -316,11 +316,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByLabel("Email code for owner@example.test").fill("123456");
     await o.getByRole("button",{name:"Verify OTP"}).click();
     await o.getByLabel("Business name",{exact:true}).waitFor();
-    await o.goto(base + "/owner/orders/");
-    await o.getByLabel("Business name", { exact: true }).fill("Willow Studio");
-    await o.getByLabel("Pickup location or neighborhood").fill("Market Street");
-    await o.getByLabel("Service category").selectOption("Boutique & Tailoring");
-    await o.getByRole("button", { name: "Register service business" }).click();
+    await o.getByLabel("Business category",{exact:true}).selectOption("Boutique & Tailoring");
+    assert.equal(await o.getByLabel("Opening time").count(),0);
+    assert.equal(await o.getByLabel("First service").count(),0);
+    await o.getByLabel("Business name",{exact:true}).fill("Willow Studio");
+    await o.getByLabel("Owner name").fill("Asha");
+    await o.getByLabel("Public address").fill("7 Market Street");
+    await o.getByLabel("Business contact phone").fill("+919876543210");
+    await o.getByRole("button",{name:"Create workspace"}).click();
+    await o.getByRole("heading",{name:"Willow Studio"}).waitFor();
+    assert.equal(await o.getByRole("link",{name:"Queue controls"}).count(),0);
+    await o.getByRole("link",{name:"Order management",exact:true}).click();
     await o.getByRole("button", { name: "Payment Settings" }).click();
     await o.getByLabel("Business UPI QR image").setInputFiles("public/icon-192.png");
     await o.getByRole("button", { name: "Save QR" }).click();
@@ -433,7 +439,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o
       .getByLabel("Service description")
       .fill("Shorten winter coat sleeves");
-    await o.getByLabel("Expected completion date").fill("2030-01-10");
+    await o.getByLabel("Delivery date").fill("2030-01-10");
     await o.getByLabel("Estimated price").fill("240.75");
     await o.getByLabel("Advance payment").fill("20.25");
     await o.getByRole("button", { name: "Add item detail" }).click();
@@ -580,7 +586,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await ownerPage.goto(base + "/owner/register/");
   for (const [label, value] of Object.entries({
     "Business name": "Elm Salon",
-    Neighborhood: "Market",
+    "Owner name": "Mira",
     Description: "Neighborhood salon",
     "Public address": "5 Market Road",
     "Business contact phone": "+91 98765 43210",
@@ -591,6 +597,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
     await ownerPage.getByLabel(label, { exact: true }).fill(value);
   await ownerPage.getByRole("button", { name: "Create workspace" }).click();
   await ownerPage.getByRole("heading", { name: "Elm Salon" }).waitFor();
+  assert.equal(await ownerPage.getByRole("link",{name:"Order management",exact:true}).count(),0);
   await ownerPage
     .getByRole("button", { name: "Select Pro", exact: true })
     .click();

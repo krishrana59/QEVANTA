@@ -90,7 +90,7 @@ export default function Home() {
         <section className="category-section">
           <div className="section-heading">
             <h2>Browse by category</h2>
-            <span className="secondary-label">8 categories</span>
+            <span className="secondary-label">{categories.length} categories</span>
           </div>
           <div className="category-grid">
             {categories.map((c) => (

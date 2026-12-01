@@ -16,7 +16,8 @@ export const serviceSchema = z.object({
 });
 export const directorySchema = z.array(
   shopSchema.extend({
-    state: stateSchema,
+    state: stateSchema.nullable(),
+    queue_primary: z.boolean().optional(),
     owned: z.boolean(),
     visited: z.boolean(),
     active_visit: z.boolean(),

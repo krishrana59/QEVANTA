@@ -16,7 +16,7 @@ import { Access, fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { PrintableQr } from "../business-qr";
 import { ProfileEditor } from "./profile";
-import { ServiceForm } from "../live/configure";
+
 type Summary = z.infer<typeof summary>;
 export function Workspace() {
   const invitation = useSearchParams().get("invite");
@@ -116,20 +116,22 @@ function WorkspaceBody({ id }: { id: string }) {
             </Link>
             {d.role !== "analyst" && (
               <>
-                {d.profile.queue && (
+                {d.profile.has_queue && (
                   <Link
                     className="button primary"
                     href={"/owner/?business=" + id}
                   >
-                    Queue controls
+                    {d.profile.queue ? "Queue controls" : "Existing queue"}
                   </Link>
                 )}
-                <Link
-                  className="button secondary"
-                  href={"/owner/orders/?business=" + id}
-                >
-                  Order management
-                </Link>
+                {(!d.profile.queue || d.has_orders) && (
+                  <Link
+                    className="button primary"
+                    href={"/owner/orders/?business=" + id}
+                  >
+                    Order management
+                  </Link>
+                )}
               </>
             )}
           </div>
@@ -144,20 +146,6 @@ function WorkspaceBody({ id }: { id: string }) {
           {d.role === "owner" && (
             <>
               <ProfileEditor p={d.profile} refresh={r.refresh} />
-              {!d.profile.queue && (
-                <details className="panel">
-                  <summary>Service catalog</summary>
-                  {d.catalog.map((s) => (
-                    <ServiceForm
-                      key={s.id}
-                      shop={id}
-                      service={s}
-                      refresh={r.refresh}
-                    />
-                  ))}
-                  <ServiceForm shop={id} refresh={r.refresh} />
-                </details>
-              )}
               <PrintableQr href={shopUrl(id)} name={d.profile.name} />
               <Pricing shop={id} current={d.plan.code} refresh={r.refresh} />
               <Team d={d} refresh={r.refresh} />
@@ -166,13 +154,18 @@ function WorkspaceBody({ id }: { id: string }) {
           <section className="panel">
             <h3>Active usage</h3>
             <p>
-              {d.usage.tokens} / {d.plan.token_limit} queue tokens ·{" "}
-              {d.usage.orders} / {d.plan.order_limit} service orders
+              {d.profile.queue
+                ? `${d.usage.tokens} / ${d.plan.token_limit} queue tokens`
+                : `${d.usage.orders} / ${d.plan.order_limit} service orders`}
             </p>
           </section>
           {d.role !== "operator" &&
             (d.plan.analytics_days ? (
-              <Analytics id={id} max={d.plan.analytics_days} />
+              <Analytics
+                queue={d.profile.queue}
+                id={id}
+                max={d.plan.analytics_days}
+              />
             ) : (
               <p>
                 Business analytics are available on the Pro and Business plans.
@@ -327,7 +320,15 @@ export function Pricing({
     </section>
   );
 }
-function Analytics({ id, max }: { id: string; max: number }) {
+function Analytics({
+  id,
+  max,
+  queue,
+}: {
+  id: string;
+  max: number;
+  queue: boolean;
+}) {
   const [range, setRange] = useState(7),
     days = Math.min(max, range),
     r = usePlatformRead("business_analytics", { shop: id, days }, analytics);
@@ -356,21 +357,26 @@ function Analytics({ id, max }: { id: string; max: number }) {
           <p>Activity created during this period · {d.zone}</p>
           <dl className="review">
             {[
-              ["Customers served", d.served],
-              ["Average wait (minutes)", d.wait],
-              ["Average service (minutes)", d.duration],
-              ["Abandonment (%)", d.abandonment],
-              ["No-show (%)", d.no_show],
-              [
-                "Peak local hour",
-                d.peak === null
-                  ? null
-                  : String(d.peak).padStart(2, "0") + ":00",
-              ],
-              ["Orders received", d.orders],
-              ["Orders completed", d.completed],
-              ["Overdue orders", d.overdue],
-              ["Average completion (hours)", d.order_hours],
+              ...(queue
+                ? [
+                    ["Customers served", d.served],
+                    ["Average wait (minutes)", d.wait],
+                    ["Average service (minutes)", d.duration],
+                    ["Abandonment (%)", d.abandonment],
+                    ["No-show (%)", d.no_show],
+                    [
+                      "Peak local hour",
+                      d.peak === null
+                        ? null
+                        : String(d.peak).padStart(2, "0") + ":00",
+                    ],
+                  ]
+                : [
+                    ["Orders received", d.orders],
+                    ["Orders completed", d.completed],
+                    ["Overdue orders", d.overdue],
+                    ["Average completion (hours)", d.order_hours],
+                  ]),
               ["Confirmed delivery (%)", d.success],
               ["Failed delivery (%)", d.failure],
               ["Unknown delivery outcomes", d.unknown],
@@ -385,21 +391,22 @@ function Analytics({ id, max }: { id: string; max: number }) {
             Delivery percentages use jobs with a confirmed delivery or a
             definitive failure. Unknown submissions are counted separately.
           </p>
-          {[
-            ["Daily queue volume", d.daily],
-            ["Weekly queue volume", d.weekly],
-          ].map(([title, values]) => (
-            <details key={String(title)}>
-              <summary>{String(title)}</summary>
-              {Object.entries(values)
-                .sort()
-                .map(([period, count]) => (
-                  <p key={period}>
-                    {period} · {count} visits
-                  </p>
-                ))}
-            </details>
-          ))}
+          {queue &&
+            [
+              ["Daily queue volume", d.daily],
+              ["Weekly queue volume", d.weekly],
+            ].map(([title, values]) => (
+              <details key={String(title)}>
+                <summary>{String(title)}</summary>
+                {Object.entries(values)
+                  .sort()
+                  .map(([period, count]) => (
+                    <p key={period}>
+                      {period} · {count} visits
+                    </p>
+                  ))}
+              </details>
+            ))}
         </>
       )}
     </section>

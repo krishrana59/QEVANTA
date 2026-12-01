@@ -2,12 +2,12 @@ export type Module = "queue" | "orders";
 export const categories = [
   "Barbershops",
   "Salons",
-  "Boutiques",
-  "Tailors",
+  "Boutique & Tailoring",
   "Bike repair",
   "Appliance repair",
   "Clinics",
   "Restaurants",
+  "Other Services",
 ] as const;
 export type Category = (typeof categories)[number];
 export interface Service {

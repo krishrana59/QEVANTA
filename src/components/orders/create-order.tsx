@@ -124,11 +124,11 @@ export function CreateOrderForm({
       </label>
       <div className="form-pair">
         <label>
-          Expected completion date
+          Delivery date
           <input type="date" name="date" required />
         </label>
         <label>
-          Completion time (optional)
+          Delivery time (optional)
           <input type="time" name="time" />
         </label>
       </div>

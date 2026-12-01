@@ -1,59 +1,9 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { command } from "@/lib/supabase/client";
-import type { OrderCategory, OrderWorkspace } from "@/lib/orders/model";
+import type { OrderWorkspace } from "@/lib/orders/model";
 import { OrderCategorySelect } from "./create-order";
 import { ResultMessage, useOrderAction } from "./use-order-action";
-export function RegisterOrderShop({
-  onCreated,
-}: {
-  onCreated: (id: string) => void;
-}) {
-  const a = useOrderAction();
-  const [category, setCategory] = useState<OrderCategory>(
-    "Other Service Businesses",
-  );
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const input = {
-      shop_name: String(f.get("name")).trim(),
-      area_name: String(f.get("area")).trim(),
-      category_name: category,
-    };
-    void a.run(
-      input,
-      async (key) => {
-        const id = await command("register_order_business", {
-          ...input,
-          request_key: key,
-        });
-        if (typeof id !== "string")
-          throw new Error("Registration unconfirmed.");
-        onCreated(id);
-      },
-      "Business registered.",
-    );
-  }
-  return (
-    <form className="panel form-panel order-form" onSubmit={submit}>
-      <h2>Register a service business</h2>
-      <label>
-        Business name
-        <input required name="name" maxLength={80} />
-      </label>
-      <label>
-        Pickup location or neighborhood
-        <input required name="area" maxLength={80} />
-      </label>
-      <OrderCategorySelect value={category} onChange={setCategory} />
-      <button className="button primary" disabled={a.busy}>
-        Register service business
-      </button>
-      <ResultMessage {...a} />
-    </form>
-  );
-}
 export function OrderSettings({
   workspace: w,
   refresh,

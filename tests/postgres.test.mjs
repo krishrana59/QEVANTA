@@ -1,4 +1,4 @@
-import { before, after, test } from "node:test";
+import { before, beforeEach, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -101,6 +101,8 @@ before(async () => {
   await Promise.all([owner, guest, outsider].map((id) => person(id)));
   await pool.query("update auth.users set email=$1,email_confirmed_at=now() where id=$2",["owner@example.test",owner]);
 });
+// Cases share fixture users but each exercises its own rate-limit window.
+beforeEach(async () => { await pool.query("delete from queue_private.notify_limits"); });
 after(async () => {
   try {
     if (pool)
@@ -116,7 +118,7 @@ after(async () => {
   }
 });
 test("registration requires authenticated confirmed email and OTP", async () => {
-  const sql = "select public.register_order_business('Studio','Market','Boutique & Tailoring',$1) value";
+  const sql = "select public.onboard_business($1,jsonb_build_object('name','Studio','address','Market','owner_name','Test Owner','contact','9999999999','category','Boutique & Tailoring','service','Haircut','minutes','20','opens','00:00','closes','00:00','zone','UTC')) value";
   await assert.rejects(request(guest,sql,[randomUUID()]), /Verify your email/);
   await assert.rejects(request(owner,sql,[randomUUID()],"password"), /Verify your email/);
   await assert.rejects(request(null,sql,[randomUUID()]), /permission denied/);
@@ -153,7 +155,7 @@ test("PostgreSQL publishes committed queue revisions and public responses match 
 async function shop(capacity = 30, providers = 1, grace = 0) {
   const id = await request(
     owner,
-    "select public.register_queue_business('Test shop','Indiranagar','Barbershops','Haircut',20,100) value",
+    "select public.onboard_business(gen_random_uuid(),jsonb_build_object('name','Test shop','address','Market','owner_name','Test Owner','contact','9999999999','category','Barber','service','Haircut','minutes','20','opens','00:00','closes','00:00','zone','UTC')) value",
   );
   await request(
     owner,
@@ -350,7 +352,7 @@ test("owner can start a called visit in person and registration retries return o
   const register = () =>
     request(
       owner,
-      "select public.register_queue_business('Studio','HSR Layout','Salons','Styling',20,100,$1) value",
+      "select public.onboard_business($1,jsonb_build_object('name','Studio','address','Market','owner_name','Test Owner','contact','9999999999','category','Salon','service','Haircut','minutes','20','opens','00:00','closes','00:00','zone','UTC')) value",
       [key],
     );
   const [first, second] = await Promise.all([register(), register()]);

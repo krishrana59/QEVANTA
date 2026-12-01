@@ -40,7 +40,7 @@ export function BusinessCard({ business: b }: { business: Business }) {
         >
           {queue ? <Clock3 size={13} /> : <PackageCheck size={13} />}{" "}
           {b.source === "live"
-            ? "Queue " + b.queueState
+            ? queue ? "Queue " + b.queueState : "Order tracking"
             : queue
               ? "Queue enabled"
               : "Order tracking"}
@@ -66,7 +66,7 @@ export function BusinessCard({ business: b }: { business: Business }) {
         </p>
         <div className="card-bottom">
           {b.source === "live" ? (
-            <Link href={businessHref(b)}>View live queue</Link>
+            <Link href={businessHref(b)}>{queue ? "View live queue" : "View business"}</Link>
           ) : queue ? (
             <>
               <Clock3 size={15} />

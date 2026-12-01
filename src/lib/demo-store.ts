@@ -26,7 +26,7 @@ function read(): DemoState {
       Array.isArray(value.activities) &&
       Array.isArray(value.businesses) &&
       Array.isArray(value.saved)
-        ? (value as DemoState)
+        ? { ...(value as DemoState), businesses: value.businesses.map(b => ["Boutiques","Tailors"].includes(b.category) ? { ...b, category: "Boutique & Tailoring" } : b) }
         : initialState;
   } catch {
     snapshot = initialState;
@@ -79,7 +79,7 @@ export function registerBusiness(b: Business) {
 export function isActive(a: Activity) {
   return a.status !== "Completed" && a.status !== "Cancelled";
 }
-export function createActivity(b: Business, service: Service, module: Module) {
+export function createActivity(b: Business, service: Pick<Service, "name">, module: Module) {
   if (!b.modules.includes(module)) return;
   return update((s) => {
     if (

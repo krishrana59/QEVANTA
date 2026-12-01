@@ -15,7 +15,8 @@ export function Discovery() {
     params = useSearchParams(),
     router = useRouter(),
     path = usePathname();
-  const category = params.get("category") || "";
+  const filter = params.get("category") || "";
+  const category = ["Boutiques","Tailors"].includes(filter) ? "Boutique & Tailoring" : filter;
   const directory = useDirectory();
   const [examples, setExamples] = useState(false);
   const live = liveConfigured && !examples;

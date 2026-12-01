@@ -22,12 +22,10 @@ export function platformTests({
     category: "Boutique & Tailoring",
     description: "Alterations and fittings",
     address: "7 Market Rd",
-    contact: "Front desk",
+    contact: "9999999999",
+    owner_name: "Anita",
     zone: "Asia/Kolkata",
-    opens: "09:30",
-    closes: "19:00",
-    service: "Fitting",
-    minutes: "20",
+
   };
   async function invite(s, u, role) {
     const phone = (
@@ -54,7 +52,9 @@ export function platformTests({
     const info = profile.parse(await call(null, "public_business($1)", [id]));
     assert.equal(info.category, enrollment.category);
     assert.equal(info.queue, false);
-    assert.equal(info.services.length, 1);
+    assert.equal(info.services.length, 0);
+    assert.equal(info.opens,null);
+    assert.equal(info.closes,null);
     const view = summary.parse(await call(owner, "tenant_summary($1)", [id]));
     assert.equal(view.plan.code, "free");
     assert.ok(Object.values(view.checklist).every(Boolean));
@@ -74,6 +74,19 @@ export function platformTests({
       ]),
       /timezone/,
     );
+  });
+  test("order hours are optional and queue-only fields are enforced atomically", async () => {
+    const create = details => call(owner,"onboard_business($1,$2)",[randomUUID(),details]);
+    await assert.rejects(create({...enrollment, owner_name:" "}), /owner name/);
+    await assert.rejects(create({...enrollment, contact:"letters"}), /contact phone/);
+    await assert.rejects(create({...enrollment, category:"Clinic"}));
+    const id = await create({...enrollment, category:"Appliance Repair"});
+    const hours = (opens, closes) => call(owner,"save_shop_profile($1,'','New address','Shop contact',$2,$3,'Asia/Kolkata')",[id,opens,closes]);
+    await assert.rejects(hours("08:00",null),/both opening and closing/);
+    await hours("08:00","17:00");
+    assert.equal((await call(null,"public_business($1)",[id])).opens,"08:00:00");
+    await hours(null,null);
+    assert.equal((await call(null,"public_business($1)",[id])).opens,null);
   });
   test("parallel queue admissions and advances respect plan counters, revocation and business scope", async () => {
     const s = await shop(100),

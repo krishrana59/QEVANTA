@@ -20,6 +20,7 @@ export function BusinessDetail({ business: b }: { business: Business }) {
   const state = useDemo();
   const [serviceId, setServiceId] = useState(b.services[0]?.id ?? "");
   const [module, setModule] = useState<Module>(b.modules[0]);
+  const [orderDescription, setOrderDescription] = useState("");
   const [done, setDone] = useState(false);
   const service = b.services.find((s) => s.id === serviceId);
   const currentTicket = state.activities.find(
@@ -62,7 +63,7 @@ export function BusinessDetail({ business: b }: { business: Business }) {
             <Clock3 size={16} />
             {b.hours} · Sample hours
           </p>
-          <h2 className="section-space">Services</h2>
+          {b.services.length > 0 && <h2 className="section-space">Services</h2>}
           <div className="service-list">
             {b.services.map((s) => (
               <label
@@ -118,7 +119,21 @@ export function BusinessDetail({ business: b }: { business: Business }) {
               {module === "queue" ? "~" + b.wait + " min" : "Order tracking"}
             </strong>
           </div>
-          <p>{service?.name}</p>
+          {module === "orders" && !service ? (
+            <label>
+              Order description
+              <input
+                value={orderDescription}
+                maxLength={100}
+                onChange={(event) => {
+                  setOrderDescription(event.target.value);
+                  setDone(false);
+                }}
+              />
+            </label>
+          ) : (
+            <p>{service?.name}</p>
+          )}
           {(module === "orders" && done) || already ? (
             <div className="confirmation" role="status">
               <Check size={18} />
@@ -132,10 +147,19 @@ export function BusinessDetail({ business: b }: { business: Business }) {
           ) : (
             <button
               className="button primary full"
-              disabled={!service}
+              disabled={
+                !service && (module !== "orders" || !orderDescription.trim())
+              }
               onClick={async () => {
-                if (service) {
-                  await createActivity(b, service, module);
+                if (
+                  service ||
+                  (module === "orders" && orderDescription.trim())
+                ) {
+                  await createActivity(
+                    b,
+                    service ?? { name: orderDescription.trim() },
+                    module,
+                  );
                   setDone(true);
                 }
               }}
