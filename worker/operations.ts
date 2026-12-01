@@ -11,7 +11,7 @@ export function workerReady(snapshot: unknown) {
   const checked = healthSchema.safeParse(snapshot);
   return checked.success && checked.data.worker?.recent === true;
 }
-export function validateWorkerEnv(env: Env) {
+export function databaseConfig(env: Env) {
   const url = new URL(env.SUPABASE_URL ?? "invalid:");
   if (
     url.username ||
@@ -24,10 +24,13 @@ export function validateWorkerEnv(env: Env) {
       !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
   )
     throw new Error("Set a valid HTTPS Supabase origin or loopback test URL.");
-  if (
-    !env.SUPABASE_SERVICE_ROLE_KEY ||
-    (env.NOTIFICATION_CRON_SECRET?.length ?? 0) < 32
-  )
+  if (!env.SUPABASE_SERVICE_ROLE_KEY)
+    throw new Error("Worker database key missing.");
+  return { base: url.origin, key: env.SUPABASE_SERVICE_ROLE_KEY };
+}
+export function validateWorkerEnv(env: Env) {
+  const db = databaseConfig(env);
+  if ((env.NOTIFICATION_CRON_SECRET?.length ?? 0) < 32)
     throw new Error("Worker credentials or scheduler secret missing.");
   const port = Number(env.PORT ?? 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -39,7 +42,7 @@ export function validateWorkerEnv(env: Env) {
     throw new Error("Invalid notification mode.");
   if (env.OPS_ALERT_URL && new URL(env.OPS_ALERT_URL).protocol !== "https:")
     throw new Error("Alert receiver requires HTTPS.");
-  return { base: url.origin, key: env.SUPABASE_SERVICE_ROLE_KEY, port };
+  return { ...db, port };
 }
 export function logEvent(
   event: string,

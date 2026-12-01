@@ -3,7 +3,10 @@
   "framework": null,
   "buildCommand": "npm run build",
   "outputDirectory": "out",
-  "trailingSlash": true,
+  "rewrites": [
+    { "source": "/hooks/whatsapp", "destination": "/api/whatsapp" },
+    { "source": "/hooks/whatsapp/", "destination": "/api/whatsapp" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

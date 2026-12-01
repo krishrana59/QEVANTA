@@ -1,6 +1,22 @@
 # Qevanta customer notifications
 
-The static Next.js site and the Node notification worker deploy separately. Supabase stores consent, events and delivery attempts. Queue and order changes commit their notification jobs in the same database transaction. A scheduled HTTPS call runs the worker with every browser closed.
+The static frontend and incoming Meta webhook share the Qevanta Vercel project. Supabase stores consent, events and delivery attempts. A separate scheduled worker processes outbound jobs.
+
+## Production webhook
+
+1. In the existing QEVANTA Vercel project, open **Settings → Environment Variables**, select **Production**, and set these server-side values.
+
+   | Variable | Source |
+   | --- | --- |
+   | `WA_VERIFY_TOKEN` | A random secret you generate and also enter in Meta's Verify token field |
+   | `WA_APP_SECRET` | Meta App Dashboard → App settings → Basic → App secret |
+   | `WA_PHONE_NUMBER_ID` | WhatsApp → API Setup → Phone number ID |
+   | `SUPABASE_URL` | Existing Qevanta Supabase project URL |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Existing project's server-only service_role JWT |
+
+2. Deploy the commit on `main` to the existing Vercel project. Redeploy after changing environment variables. Use the repository root as the project root. The frontend build outputs to `out/`, and Vercel builds `api/whatsapp.ts` as an on-demand Node function.
+3. Run `curl -i https://www.qevanta.in/hooks/whatsapp` without credentials. Expect **403** from the deployed callback. In Meta → WhatsApp → Configuration → Webhook, enter `https://www.qevanta.in/hooks/whatsapp`, supply the matching verify token, select **Verify and save**, and subscribe to **messages** for the intended WhatsApp Business Account.
+4. Send a signed test event from Meta. A valid event returns **204**. Check receipt or STOP processing with a matching sender and applicable delivery or consent record. Outbound sends continue to use the scheduled worker below. The webhook requires no database migration.
 
 ## Upgrade and test in sandbox
 

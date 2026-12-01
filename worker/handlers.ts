@@ -133,7 +133,15 @@ export async function handle(request: Request, env: Env, rpc: Rpc) {
     logEvent("scheduler_run", { claimed });
     return Response.json({ claimed });
   }
-  if (url.pathname === "/hooks/whatsapp" && request.method === "GET") {
+  if (url.pathname === "/hooks/whatsapp")
+    return whatsappWebhook(request, env, rpc);
+  return new Response(null, { status: 404 });
+}
+
+export async function whatsappWebhook(request: Request, env: Env, rpc: Rpc) {
+  const url = new URL(request.url);
+  const denied = () => new Response(null, { status: 403 });
+  if (request.method === "GET") {
     return url.searchParams.get("hub.mode") === "subscribe" &&
       equalSecret(url.searchParams.get("hub.verify_token"), env.WA_VERIFY_TOKEN)
       ? new Response(url.searchParams.get("hub.challenge") ?? "", {
@@ -142,57 +150,71 @@ export async function handle(request: Request, env: Env, rpc: Rpc) {
       : denied();
   }
   if (request.method !== "POST") return new Response(null, { status: 405 });
-  const raw = Buffer.from(await request.arrayBuffer());
-  if (url.pathname === "/hooks/whatsapp") {
-    if (
-      !env.WA_APP_SECRET ||
-      !env.WA_PHONE_NUMBER_ID ||
-      !equalSecret(
-        request.headers.get("x-hub-signature-256"),
-        "sha256=" +
-          createHmac("sha256", env.WA_APP_SECRET).update(raw).digest("hex"),
-      )
+  const limit = 256 * 1024;
+  if (Number(request.headers.get("content-length")) > limit)
+    return new Response(null, { status: 413 });
+  const reader = request.body?.getReader();
+  if (!reader) return denied();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      return new Response(null, { status: 413 });
+    }
+    chunks.push(value);
+  }
+  const raw = Buffer.concat(chunks);
+
+  if (
+    !env.WA_APP_SECRET ||
+    !env.WA_PHONE_NUMBER_ID ||
+    !equalSecret(
+      request.headers.get("x-hub-signature-256"),
+      "sha256=" +
+        createHmac("sha256", env.WA_APP_SECRET).update(raw).digest("hex"),
     )
-      return denied();
-    const parsed = z
-      .object({
-        object: z.literal("whatsapp_business_account"),
-        entry: z.array(
-          z.object({
-            changes: z.array(
-              z.object({ field: z.string(), value: z.unknown() }),
-            ),
-          }),
-        ),
-      })
-      .safeParse(JSON.parse(raw.toString()));
-    if (!parsed.success) return new Response(null, { status: 400 });
-    for (const entry of parsed.data.entry)
-      for (const change of entry.changes) {
-        if (change.field !== "messages") continue;
-        const item = metaValue.safeParse(change.value);
-        if (
-          !item.success ||
-          item.data.metadata.phone_number_id !== env.WA_PHONE_NUMBER_ID
-        )
-          continue;
-        for (const s of item.data.statuses ?? [])
-          await receipt(
-            rpc,
-            s.biz_opaque_callback_data,
-            "whatsapp",
-            s.id,
-            s.status,
-            s.errors?.[0]?.code,
-          );
-        for (const m of item.data.messages ?? [])
-          if (stops.has(m.text?.body.trim().toUpperCase() ?? ""))
-            await rpc("notification_stop", {
-              provider_event: m.id,
-              via: "whatsapp",
-              sender: m.from,
-            });
-      }
-  } else return new Response(null, { status: 404 });
+  )
+    return denied();
+  const parsed = z
+    .object({
+      object: z.literal("whatsapp_business_account"),
+      entry: z.array(
+        z.object({
+          changes: z.array(z.object({ field: z.string(), value: z.unknown() })),
+        }),
+      ),
+    })
+    .safeParse(JSON.parse(raw.toString()));
+  if (!parsed.success) return new Response(null, { status: 400 });
+  for (const entry of parsed.data.entry)
+    for (const change of entry.changes) {
+      if (change.field !== "messages") continue;
+      const item = metaValue.safeParse(change.value);
+      if (
+        !item.success ||
+        item.data.metadata.phone_number_id !== env.WA_PHONE_NUMBER_ID
+      )
+        continue;
+      for (const s of item.data.statuses ?? [])
+        await receipt(
+          rpc,
+          s.biz_opaque_callback_data,
+          "whatsapp",
+          s.id,
+          s.status,
+          s.errors?.[0]?.code,
+        );
+      for (const m of item.data.messages ?? [])
+        if (stops.has(m.text?.body.trim().toUpperCase() ?? ""))
+          await rpc("notification_stop", {
+            provider_event: m.id,
+            via: "whatsapp",
+            sender: m.from,
+          });
+    }
   return new Response(null, { status: 204 });
 }

@@ -1,24 +1,10 @@
 import { createServer } from "node:http";
-import { handle, type Rpc } from "./handlers";
+import { handle } from "./handlers";
 import { alertOperations, validateWorkerEnv } from "./operations";
+import { databaseRpc } from "./rpc";
 const { base, key, port } = validateWorkerEnv(process.env);
 
-const rpc: Rpc = async (name, args) => {
-  const response = await fetch(new URL("/rest/v1/rpc/" + name, base), {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(20000),
-    headers: {
-      apikey: key,
-      Authorization: "Bearer " + key,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(args),
-  });
-  if (!response.ok) throw new Error("Database notification operation failed");
-  const body = await response.text();
-  return body ? JSON.parse(body) : null;
-};
+const rpc = databaseRpc(base, key);
 // A trusted ingress can impose additional per-client limits. Never trust forwarded IP headers.
 const rates = new Map<string, number>();
 const reset = setInterval(() => rates.clear(), 60000);
