@@ -1,0 +1,1 @@
+{ "version": 1, "include": ["/hooks/whatsapp", "/hooks/whatsapp/"], "exclude": [] }

@@ -8,6 +8,7 @@ import { orderWorkspaces } from "@/lib/orders/api";
 import { PhoneAccess, useQueueSession } from "../live/session";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
+import { CustomerContact } from "../customer-contact";
 import { PaymentSettings } from "./payments";
 import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
@@ -42,22 +43,22 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
         </div>
       ) : (
         <>
-          <PhoneAccess emailLogin={owner} />
+          <PhoneAccess emailLogin customer={!owner} />
           {!ready ? (
             <p role="status">Restoring session…</p>
-          ) : !user || (owner && user.is_anonymous) ? (
+          ) : !user || user.is_anonymous ? (
             <p>
               {owner
                 ? "Verify your email to manage business orders."
-                : "Verify the phone number you gave the business to see your orders."}
+                : "Sign in with your email code to access customer verification."}
             </p>
           ) : owner ? (
             <OwnerOrders key={user.id} />
           ) : (
-            <div key={user.id}>
+            <CustomerContact key={user.id}>
               <Notifications />
               <OrderList shop={null} />
-            </div>
+            </CustomerContact>
           )}
         </>
       )}

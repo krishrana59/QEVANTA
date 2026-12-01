@@ -1,6 +1,6 @@
 # Qevanta customer notifications
 
-The static frontend and incoming Meta webhook share the Qevanta Vercel project. Supabase stores consent, events and delivery attempts. A separate scheduled worker processes outbound jobs.
+For the commercial pilot, follow the [Supabase Edge, Cron and Cloudflare Pages sandbox deployment guide](free-pilot.md). The pilot processes five jobs per minute. The Vercel webhook and standalone Node worker instructions below document the previous deployment and local tooling.
 
 ## Production webhook
 
@@ -18,10 +18,18 @@ The static frontend and incoming Meta webhook share the Qevanta Vercel project. 
 3. Run `curl -i https://www.qevanta.in/hooks/whatsapp` without credentials. Expect **403** from the deployed callback. In Meta → WhatsApp → Configuration → Webhook, enter `https://www.qevanta.in/hooks/whatsapp`, supply the matching verify token, select **Verify and save**, and subscribe to **messages** for the intended WhatsApp Business Account.
 4. Send a signed test event from Meta. A valid event returns **204**. Check receipt or STOP processing with a matching sender and applicable delivery or consent record. Outbound sends continue to use the scheduled worker below. The webhook requires no database migration.
 
+## Customer order access and WhatsApp consent
+
+1. On the existing linked Supabase project run `npx supabase db push --dry-run`, review every pending migration, then `npx supabase db push`. The customer change is `202612010004_customer_whatsapp_verification.sql`. Keep the private schema outside the Data API. Confirm Email, the Email provider, the existing SMTP delivery configuration and the six-digit email template (`{{ .Token }}`) must be enabled. Allow customer signups.
+2. Set the public build variable `NEXT_PUBLIC_WHATSAPP_VERIFICATION_NUMBER` to the international **digits of the receiving WhatsApp number**. Match it to the webhook's server-side `WA_PHONE_NUMBER_ID`. Use the same sender as the existing signed Meta webhook. Keep `WA_APP_SECRET` and the Supabase service role server-side. Deploy the updated webhook and rebuild the frontend on the active host. Verify the intended WABA is subscribed to `messages`. A test sender must be able to receive the customer's inbound message. The outbound scheduler is unnecessary for identity verification.
+3. At `/orders/`, verify your email code, enter the phone recorded on the order, and send the prepared message from that WhatsApp account. Check the email printed in the message. Return and select **Check verification**. Challenges are one-use, expire in ten minutes, and can be replaced after one minute. The original verified email restores access on another device. Existing verified phone OTP sessions retain access. A number already bound to another email cannot be rebound through the form.
+4. To opt in, open **Notifications & reminders**, select the intended business, check **WhatsApp**, and save. Verification alone leaves consent off. Customers can track their orders with notifications disabled. Opt-out and signed STOP handling remain available. Never ask a customer to forward a verification message, grant access based on a supplied phone number, or manually edit Auth confirmation timestamps.
+5. Keep the outbound worker in sandbox with `NOTIFICATION_MODE=sandbox`, `NOTIFICATION_LIVE_APPROVED=false` and empty live channels. The browser E2E fixture uses a local email-code fixture, a signed inbound Meta fixture and real local PostgreSQL. Set `NEXT_PUBLIC_WHATSAPP_VERIFICATION_NUMBER=14155550123` for its loopback build only. For hosted acceptance, check an opted-in order reaches **Sandbox · recorded only**. No outbound WhatsApp code or verification template is needed.
+
 ## Upgrade and test in sandbox
 
 1. Apply migrations in filename order. On a Phase 3 database the additions are `202611230001_notification_routing.sql` (consent, shop settings, order and queue triggers, per-channel deliveries), `202611230002_notification_worker.sql` (estimates, claims, retries, receipts and STOP handling), and `202611230003_notification_availability.sql` (worker heartbeat and dashboard reads). Keep `queue_private` outside the Data API's exposed schemas.
-2. Keep phone OTP enabled in Supabase Auth. The server matches the confirmed phone to an OTP session. The existing sign-in flow handles its own SMS and rate limits. A business entering a phone on an order does not grant messaging consent. [Supabase phone authentication](https://supabase.com/docs/guides/auth/phone-login)
+2. Configure customer email OTP and inbound WhatsApp contact verification as described below. An order phone number entered by the business does not grant messaging consent.
 3. Deploy the web build with the existing public Supabase variables. Install the worker on a Node 22+ host with `npm ci --omit=dev` and start it with `npm run notifications:worker`. Include the repository's `worker/`, package files and dependencies. Terminate HTTPS at the host ingress and expose the configured `PORT` (default 8787). Keep tokens, callback headers, and request bodies out of proxy and hosting logs.
 4. Inject `SUPABASE_URL`, the server-only Supabase `service_role` JWT in `SUPABASE_SERVICE_ROLE_KEY`, a random `NOTIFICATION_CRON_SECRET` of at least 32 characters, and `NOTIFICATION_PUBLIC_URL` (the external HTTPS worker origin). Use `NOTIFICATION_MODE=sandbox` and an empty `NOTIFICATION_LIVE_CHANNELS`. For local use with an ignored worker environment file and Node 22, run `node --env-file=.env.worker --import tsx worker/server.ts`. See [.env.example](../.env.example).
 5. Schedule an HTTPS **POST** to `/run` every minute with `Authorization: Bearer <scheduler secret>`. Allow up to two minutes for the response. A successful response contains the number of jobs claimed. A 429 means another invocation is running or the endpoint is rate-limited. Retry on the next tick. For a Unix cron host, supply both variables in the scheduler's secret environment and use the following entry.
@@ -41,23 +49,35 @@ The deployment uses a shared service sender. Set up the provider account for the
 | --- | --- | --- |
 | WhatsApp | `WA_PHONE_NUMBER_ID`, `WA_GRAPH_VERSION`, `WA_LANGUAGE`, `WA_ACCESS_TOKEN`, `WA_APP_SECRET`, `WA_VERIFY_TOKEN`, `WA_TEMPLATES_JSON` | Register a business phone, authorize the token for messaging, select an active Graph API version and obtain approval for utility templates in the configured language. Set the webhook URL to `/hooks/whatsapp`, use the same verify token, subscribe to the WABA's messages field, and allow GET and POST. The worker validates the raw-body signature and configured phone number ID. [Meta Cloud API](https://www.postman.com/meta/whatsapp-business-platform/collection/wlk6lh4/whatsapp-cloud-api) · [Meta webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/) |
 
-Map the approved Meta template name for each profile and event in WA_TEMPLATES_JSON. For example, {"standard.order_created":"boutique_order_confirmation","standard.order_ready":"boutique_pickup","standard.expected_completion_changed":"boutique_date_changed"}. Configure compact equivalents if selected.
+### Boutique & Tailoring templates
 
-| Event keys | Positional body variables |
-| --- | --- |
-| `token_created`, `queue_approaching`, `arrival_reminder`, `token_called`, `queue_paused`, `queue_delayed`, `token_cancelled`, `token_skipped` | 1 business name, 2 token reference |
-| `order_created`, `service_progress`, `repair_started`, `repair_completed`, `order_ready`, `order_completed` | 1 business name, 2 order reference, 3 recorded stage label |
-| `expected_completion_changed`, `order_delayed` | 1 business name, 2 order reference, 3 expected local date, optional time and timezone combined as one value |
+Each row starts with three positional body parameters in this order — the recorded customer name, business name, and public order reference (`SO-<order number>`). Dates use the business-local calendar date in YYYY-MM-DD format.
 
-For example, a token-called utility template could read “{{1}} has called your token {{2}}. Please check in at the counter. Sent via Qevanta.” Use approximate language in reminder templates. Pickup readiness originates from a recorded business transition. Existing orders retain their workflow versions, and new default repair workflows offer a separate **Repair Completed** step before pickup.
+| Recorded event | Meta Utility template | Remaining body parameters |
+| --- | --- | --- |
+| Order created | `order_confirmed` | 4. Expected delivery date at creation |
+| Entered a working stage named Stitching or Stitching Started | `boutique_stitching_started` | 4. Expected delivery date at that transition |
+| Entered the ready stage | `boutique_order_ready` | None |
+| Entered the completion stage named Collected | `boutique_order_collected` | None |
+| Owner moved the promised date later | `boutique_order_delayed` | 4. Previous delivery date, 5. Revised delivery date |
 
-Qevanta template body examples for Meta approval (use the existing positional variables):
+The worker uses the order's event snapshot and consecutive promise revisions. Cutting, jumping past stitching, an overdue scan, moving a date earlier, or changing only the time does not trigger a stitching or delay message. Missing required values block submission. Business opt-in, verified customer consent, duplicate protection and delivery tracking still apply.
 
-- Order confirmation: "{{1}} received your order {{2}}. Current stage: {{3}}. Sent via Qevanta."
-- Ready for pickup: "{{1}} has your order {{2}} ready for pickup. Status: {{3}}. Sent via Qevanta."
-- Date change: "{{1}} updated order {{2}}. New expected completion: {{3}}. Sent via Qevanta."
+Merge the following entries into the worker's `WA_TEMPLATES_JSON`, preserving mappings for other businesses and template profiles.
 
-Keep current provider mappings until the branded template bodies have been approved in WhatsApp Manager.
+```json
+{"boutique.order_created":"order_confirmed","boutique.stitching_started":"boutique_stitching_started","boutique.order_ready":"boutique_order_ready","boutique.order_collected":"boutique_order_collected","boutique.order_delayed":"boutique_order_delayed"}
+```
+
+Queue and other order workflows retain their existing `<profile>.<event>` mappings. Queue templates receive the business and token reference. Other order templates receive the business, order reference and stage label or local completion detail.
+
+### Sandbox rollout after review
+
+1. Pause the scheduler and stop old worker instances. Against the existing linked Supabase project, inspect `npx supabase db push --dry-run`. Check that the pending migration list is the one you reviewed, then run `npx supabase db push`. The new migration is `202612010002_boutique_whatsapp_templates.sql`. It updates routing and job preparation without replaying historical events.
+2. Install and run the matching worker using the Node commands above. Set `NOTIFICATION_MODE=sandbox`, `NOTIFICATION_LIVE_APPROVED=false`, and leave `NOTIFICATION_LIVE_CHANNELS` empty. The worker requires its own Supabase and scheduler secrets. The existing Vercel access token does not propagate to a separate host.
+3. Configure the one-minute scheduler above. Verify two successive successful scheduled runs and a fresh HTTP 200 from `GET <worker-origin>/readyz`. Then exercise a consenting sandbox order and check its delivery history for **Sandbox · recorded only**. The verified Vercel callback handles incoming events independently of these checks.
+4. In WhatsApp Manager, verify approval, Utility category, positional parameters and the exact language code for all five templates. Set `WA_LANGUAGE` to the approved shared locale (for example `en` for English or `en_US` for English (US)). Confirm compatibility with existing active templates before changing this global setting. Set `WA_GRAPH_VERSION=v25.0` or another supported version validated for the app. [Meta Graph API versions](https://developers.facebook.com/docs/graph-api/changelog/versions)
+5. Before a later live pilot, register the dedicated production number, assign the WABA asset to QevantaAPI, confirm its token grants `whatsapp_business_messaging`, and set the correct `WA_PHONE_NUMBER_ID` on both worker and webhook. Supply `WA_ACCESS_TOKEN` to the worker through its private secret store. Confirm the app's `messages` subscription on the intended WABA. Keep sandbox active while the sender is a test number and approvals are pending.
 
 ## Go live and operate
 

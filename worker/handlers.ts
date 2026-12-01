@@ -1,18 +1,18 @@
 import { equalSecret, whatsappWebhook } from "./whatsapp.mjs";
-import { alertOperations, logEvent, workerReady } from "./operations";
+import { alertOperations, logEvent, workerReady } from "./operations.ts";
 import { z } from "zod";
-import { dispatch, jobSchema, liveChannels, type Env } from "./providers";
+import { dispatch, jobSchema, liveChannels, type Env } from "./providers.ts";
 
 export type Rpc = (
   name: string,
   args: Record<string, unknown>,
 ) => Promise<unknown>;
-export async function runBatch(rpc: Rpc, env: Env) {
+export async function runBatch(rpc: Rpc, env: Env, batch = 40) {
   await rpc("report_notification_worker", { live_channels: liveChannels(env) });
   await rpc("scan_notifications", {});
   const leases = z
     .array(z.object({ job: z.uuid(), claim: z.uuid() }))
-    .parse(await rpc("claim_notifications", { batch: 40 }));
+    .parse(await rpc("claim_notifications", { batch }));
   // Bound network concurrency. A prepared lease covers one submission only.
   let partialFailure = false;
   for (let i = 0; i < leases.length; i += 5) {

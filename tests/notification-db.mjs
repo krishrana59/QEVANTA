@@ -59,6 +59,14 @@ export function notificationTests({
       "select public.notification_receipt($1,'whatsapp','SM-notice',$2,null)",
       [id, state],
     );
+  test("only a privileged scheduler can reserve each database minute once", async () => {
+    const stmt = "select public.reserve_notification_minute() as admitted";
+    await assert.rejects(request(owner, stmt, []), /permission denied/);
+    const results = await Promise.all(Array.from({length: 6}, () => db().query(stmt)));
+    assert.equal(results.filter(r => r.rows[0].admitted).length, 1);
+    await db().query("update queue_private.notification_tick set started_at=started_at-interval '1 minute'");
+    assert.equal((await db().query(stmt)).rows[0].admitted, true);
+  });
   test("verified channel consent, opt-out evidence, isolation and worker-only access", async () => {
     const s = await shop(),
       other = await shop(),
@@ -247,6 +255,86 @@ export function notificationTests({
       assert.equal(row.status, attempt === 6 ? "dead_letter" : "retry");
     }
     assert.ok(!(await claimAll()).some((x) => x.job === id));
+  });
+  test("consented boutique orders use the five template events and consecutive promise dates", async () => {
+    const u = await person();
+    const shopId = await request(owner,"select public.onboard_business($1,$2) value",[randomUUID(),{
+      owner_name:"Owner",name:"Sana Studio",address:"Market",category:"Boutique & Tailoring",contact:"9876543210",
+    }]);
+    await configure(shopId);
+    const digits = "919876541208", phone = "+" + digits;
+    await db().query("update auth.users set email=$2,email_confirmed_at=now(),phone=null,phone_confirmed_at=null where id=$1",
+      [u,"buyer@example.test"]);
+    const start = "select public.begin_whatsapp_verification($1) value";
+    const verified = () => request(u, "select public.customer_contact_verified() value");
+    const complete = (sender, message) => db().query("select public.complete_whatsapp_verification($1,$2)",[sender,message]);
+    await assert.rejects(request(null,start,[phone]), /permission/);
+    await assert.rejects(request(u,start,[phone],"password"), /Verify/);
+    await assert.rejects(consent(u,shopId), /Verify/);
+    const expired = await request(u,start,[phone]);
+    await assert.rejects(request(u,start,[phone]), /Wait one minute/);
+    await db().query("update queue_private.customer_whatsapp_challenges set issued_at=now()-interval '11 minutes' where user_id=$1",[u]);
+    await complete(digits,expired);
+    assert.equal(await verified(),false);
+    const message = await request(u,start,[phone]);
+    await complete(digits,expired);
+    await complete("919876541207",message);
+    assert.equal(await verified(),false);
+    await assert.rejects(request(u,"select public.complete_whatsapp_verification($1,$2)",[digits,message]), /permission/);
+    await complete(digits,message);
+    await complete(digits,message);
+    assert.equal(await verified(),true);
+    assert.equal((await db().query("select phone_confirmed_at from auth.users where id=$1",[u])).rows[0].phone_confirmed_at,null);
+    const prefs = "select public.notification_dashboard($1,false) value";
+    assert.deepEqual((await request(u,prefs,[shopId])).consent,[]);
+    await consent(u,shopId);
+    const other = await person(undefined,false);
+    await db().query("update auth.users set email='other@example.test',email_confirmed_at=now() where id=$1",[other]);
+    const competing = await request(other,start,[phone]);
+    await complete(digits,competing);
+    assert.equal(await request(other,"select public.customer_contact_verified() value"),false);
+    const order = await request(owner,"select public.create_service_order($1,$2,$3) value",[shopId,randomUUID(),{
+      name:"Meera",phone,category:"Boutique & Tailoring",description:"Coat",date:"2020-01-01",estimate:0,advance:0,
+    }]);
+    await assert.rejects(request(other,"select public.service_order_detail(null,$1) value",[order]), /Verify/);
+    assert.equal((await request(u,"select public.service_order_detail(null,$1) value",[order])).id,order);
+    let revision=1;
+    async function change(action, details={}) {
+      const args=[shopId,order,randomUUID(),revision++,action,details];
+      const sql="select public.change_service_order($1,$2,$3,$4,$5,$6)";
+      await request(owner,sql,args);
+      await request(owner,sql,args); // replay the identical owner command
+    }
+    async function nextJob(event) {
+      const pending=(await rows(shopId)).filter(r=>r.status==="pending");
+      assert.equal(pending.length,1);
+      const lease=(await claimAll()).find(l=>l.job===pending[0].id);
+      const data=await prepare(lease);
+      assert.equal(data.template,"boutique."+event);
+      assert.equal(data.event,data.template);
+      assert.equal(data.boutique.customer,"Meera");
+      assert.equal(data.business,"Sana Studio");
+      assert.match(data.reference,/^SO-[0-9]+$/);
+      await finish(lease,"sandbox");
+      return data.boutique;
+    }
+    assert.equal((await nextJob("order_created")).expected,"2020-01-01");
+    await scan(shopId); // overdue by itself cannot supply a revised date
+    await change("next"); // Cutting
+    await change("promise",{date:"2020-01-01",time:"14:00"});
+    assert.equal((await rows(shopId)).length,1);
+    await change("promise",{date:"2031-01-10"});
+    const delayed=await nextJob("order_delayed");
+    assert.equal(delayed.previous,"2020-01-01");
+    assert.equal(delayed.revised,"2031-01-10");
+    await change("promise",{date:"2031-01-08"}); // earlier, not delayed
+    await change("next"); // actual Stitching history entry
+    assert.equal((await nextJob("stitching_started")).expected,"2031-01-08");
+    await change("ready");
+    await nextJob("order_ready");
+    await change("next");
+    await nextJob("order_collected");
+    assert.equal((await rows(shopId)).length,5);
   });
   test("order events require consent and actual status changes; signed STOP replays are harmless", async () => {
     const s = await shop(),

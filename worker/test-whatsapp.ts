@@ -19,7 +19,7 @@ async function main() {
   const prepared = await db.rpc("prepare_notification", lease).throwOnError();
   if (!prepared.data) throw new Error("The confirmation is no longer eligible.");
   const job = jobSchema.parse(prepared.data);
-  if (job.phone !== phone || job.channel !== "whatsapp" || job.event !== "order_created")
+  if (job.phone !== phone || job.channel !== "whatsapp" || !["order_created","boutique.order_created"].includes(job.event))
     throw new Error("Confirmation identity mismatch.");
   const outcome = await dispatch(job, env);
   await db.rpc("finish_notification", { ...lease, ...outcome }).throwOnError();

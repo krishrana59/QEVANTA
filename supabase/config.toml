@@ -1,0 +1,5 @@
+project_id = "qevanta"
+
+[functions.notification-tick]
+# This machine endpoint authenticates a timestamped HMAC before any database call.
+verify_jwt = false

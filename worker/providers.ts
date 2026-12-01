@@ -15,6 +15,10 @@ export const jobSchema = z.object({
   event: z.string(),
   template: z.string(),
   detail: z.string(),
+  boutique: z.object({
+    customer: z.string(), expected: z.string().nullable(),
+    previous: z.string().nullable(), revised: z.string().nullable(),
+  }).optional(),
 });
 export type Job = z.infer<typeof jobSchema>;
 export type Env = Record<string, string | undefined>;
@@ -62,7 +66,27 @@ const labels: Record<string, string> = {
   repair_started: "Repair started.",
   repair_completed: "Repair completed.",
 };
-function parameters(job: Job) {
+const boutiqueTemplates: Record<string,string> = {
+  "boutique.order_created": "order_confirmed",
+  "boutique.stitching_started": "boutique_stitching_started",
+  "boutique.order_ready": "boutique_order_ready",
+  "boutique.order_collected": "boutique_order_collected",
+  "boutique.order_delayed": "boutique_order_delayed",
+};
+function parameters(job: Job): string[] | null {
+  if (job.event.startsWith("boutique.")) {
+    const data = job.boutique;
+    if (!data || job.template !== job.event || !Object.hasOwn(boutiqueTemplates,job.event)
+        || !data.customer.trim() || !job.business.trim() || !job.reference.trim()) return null;
+    const common = [data.customer,job.business,job.reference];
+    if (job.event === "boutique.order_created" || job.event === "boutique.stitching_started")
+      return data.expected && z.iso.date().safeParse(data.expected).success ? [...common,data.expected] : null;
+    if (job.event === "boutique.order_delayed")
+      return data.previous && data.revised && z.iso.date().safeParse(data.previous).success
+        && z.iso.date().safeParse(data.revised).success && data.revised > data.previous
+        ? [...common,data.previous,data.revised] : null;
+    return common;
+  }
   return [job.business, job.reference, ...(job.detail ? [job.detail] : [])];
 }
 function templateMap(
@@ -111,6 +135,11 @@ const whatsapp: Adapter = async (job, env, send) => {
     return result("failed", "Invalid WhatsApp configuration");
   const name = templateMap(env.WA_TEMPLATES_JSON, job.template);
   if (!name) return result("failed", "Approved WhatsApp template missing");
+  const expected = boutiqueTemplates[job.event];
+  if (expected ? name !== expected : Object.values(boutiqueTemplates).includes(name))
+    return result("failed", "WhatsApp template does not match this event");
+  const bodyParameters = parameters(job);
+  if (!bodyParameters) return result("failed", "Boutique template information incomplete");
   const response = await send(
     "https://graph.facebook.com/" + version + "/" + phone + "/messages",
     {
@@ -132,7 +161,7 @@ const whatsapp: Adapter = async (job, env, send) => {
           components: [
             {
               type: "body",
-              parameters: parameters(job).map((text) => ({
+              parameters: bodyParameters.map((text) => ({
                 type: "text",
                 text,
               })),
@@ -160,6 +189,8 @@ export async function dispatch(
   env: Env,
   send: typeof fetch = fetch,
 ): Promise<Outcome> {
+  if (job.event.startsWith("boutique.") && !parameters(job))
+    return result("failed", "Boutique template information incomplete");
   if (
     env.NOTIFICATION_MODE !== "live" ||
     env.NOTIFICATION_LIVE_APPROVED !== "true" ||
@@ -169,7 +200,7 @@ export async function dispatch(
   )
     return result("sandbox", "Recorded in sandbox");
   if (job.channel !== "whatsapp") return result("failed", "Channel disabled");
-  if (!Object.hasOwn(labels, job.event))
+  if (!Object.hasOwn(labels, job.event) && !Object.hasOwn(boutiqueTemplates,job.event))
     return result("failed", "Unrecognized notification event");
   try {
     return await whatsapp(job, env, send);

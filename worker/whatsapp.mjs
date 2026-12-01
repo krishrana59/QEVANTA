@@ -1,7 +1,8 @@
 // @ts-check
+import { Buffer } from "node:buffer";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-/** @typedef {import("./handlers").Rpc} Rpc */
+/** @typedef {import("./handlers.ts").Rpc} Rpc */
 /** @param {string | null} a @param {string | undefined} b */
 export function equalSecret(a, b) {
   if (!a || !b) return false;
@@ -77,12 +78,14 @@ const metaValue = z.object({
       z.object({
         id: z.string(),
         from: z.string(),
+        type: z.string().optional(),
+        context: z.object({ forwarded: z.boolean().optional(), frequently_forwarded: z.boolean().optional() }).optional(),
         text: z.object({ body: z.string() }).optional(),
       }),
     )
     .optional(),
 });
-/** @param {Request} request @param {import("./providers").Env} env @param {Rpc} rpc */
+/** @param {Request} request @param {import("./providers.ts").Env} env @param {Rpc} rpc */
 export async function whatsappWebhook(request, env, rpc) {
   const url = new URL(request.url);
   const denied = () => new Response(null, { status: 403 });
@@ -154,13 +157,21 @@ export async function whatsappWebhook(request, env, rpc) {
           s.status,
           s.errors?.[0]?.code,
         );
-      for (const m of item.data.messages ?? [])
+      for (const m of item.data.messages ?? []) {
+        const body = m.text?.body;
+        if (m.type === "text" && !m.context?.forwarded && !m.context?.frequently_forwarded &&
+            body?.startsWith("Link my WhatsApp to Qevanta account ") && body.length <= 512 &&
+            /^[1-9][0-9]{6,14}$/.test(m.from)) {
+          await rpc("complete_whatsapp_verification", { sender: m.from, message: body });
+          continue;
+        }
         if (stops.has(m.text?.body.trim().toUpperCase() ?? ""))
           await rpc("notification_stop", {
             provider_event: m.id,
             via: "whatsapp",
             sender: m.from,
           });
+      }
     }
   return new Response(null, { status: 204 });
 }

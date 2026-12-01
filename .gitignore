@@ -7,4 +7,6 @@ out/
 .sites/
 *.log
 .vercel/
+.wrangler/
+.dev.vars*
 supabase/.temp/

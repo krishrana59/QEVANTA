@@ -30,10 +30,10 @@ export function QueueSession({ children }: { children: ReactNode }) {
   return <Session.Provider value={session}>{children}</Session.Provider>;
 }
 export const useQueueSession = () => useContext(Session);
-export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
+export function PhoneAccess({ emailLogin = false, customer = false }: { emailLogin?: boolean; customer?: boolean }) {
   const { user, ready } = useQueueSession();
-  const linking = emailLogin && !!user?.is_anonymous;
-  const signedIn = user && !linking;
+  const linking = !customer && emailLogin && !!user?.is_anonymous;
+  const signedIn = user && !linking && !(customer && user.is_anonymous);
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("+91");
@@ -156,7 +156,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
             {emailLogin
               ? sent
                 ? "Verify your email"
-                : linking ? "Link your business email to keep this workspace" : "Sign in to Qevanta with your business email"
+                : customer ? "Sign in with your email" : linking ? "Link your business email to keep this workspace" : "Sign in to Qevanta with your business email"
               : sent
                 ? "Verify your phone"
                 : "Sign in with your phone"}
@@ -192,7 +192,7 @@ export function PhoneAccess({ emailLogin = false }: { emailLogin?: boolean }) {
             </label>
           ) : emailLogin ? (
             <label>
-              Business email
+              {customer ? "Email address" : "Business email"}
               <input
                 type="email"
                 required

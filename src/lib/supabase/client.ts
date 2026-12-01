@@ -63,6 +63,8 @@ type Database = {
           : undefined
       >;
     } & { [K in keyof PlatformArgs]: RpcSpec<PlatformArgs[K], unknown> } & {
+      customer_contact_verified: RpcSpec<Record<never, never>, boolean>;
+      begin_whatsapp_verification: RpcSpec<{ mobile: string }, string>;
       queue_snapshot: RpcSpec<{ shop: string; history_page: number }, unknown>;
       queue_directory: RpcSpec<Record<never, never>, unknown>;
       notification_shops: RpcSpec<Record<never, never>, unknown>;

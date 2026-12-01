@@ -1,5 +1,5 @@
 // @ts-check
-/** @param {import("./providers").Env} env */
+/** @param {import("./providers.ts").Env} env */
 export function databaseConfig(env) {
   const url = new URL(env.SUPABASE_URL ?? "invalid:");
   if (
@@ -18,12 +18,12 @@ export function databaseConfig(env) {
   return { base: url.origin, key: env.SUPABASE_SERVICE_ROLE_KEY };
 }
 
-/** @param {string} base @param {string} key @returns {import("./handlers").Rpc} */
+/** @param {string} base @param {string} key @returns {import("./handlers.ts").Rpc} */
 export function databaseRpc(base, key) {
   return async (name, args) => {
     const response = await fetch(new URL("/rest/v1/rpc/" + name, base), {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(20000),
       headers: {
         apikey: key,

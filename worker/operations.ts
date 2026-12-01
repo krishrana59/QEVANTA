@@ -1,6 +1,6 @@
 import { databaseConfig } from "./rpc.mjs";
 import { z } from "zod";
-import type { Env } from "./providers";
+import type { Env } from "./providers.ts";
 const healthSchema = z.object({
   schema: z.literal(5),
   migrated: z.literal(true),

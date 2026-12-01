@@ -224,3 +224,55 @@ test("scheduler requires a bearer secret and records sandbox dispositions", asyn
     "finish_notification",
   ]);
 });
+
+test("boutique WhatsApp bodies match the submitted templates exactly", async () => {
+  const common=["Meera","Sana Studio","SO-18"];
+  const dates={customer:"Meera",expected:"2031-06-05",previous:"2031-06-05",revised:"2031-06-09"};
+  for(const [event,name,values] of [
+    ["order_created","order_confirmed",[...common,dates.expected]],
+    ["stitching_started","boutique_stitching_started",[...common,dates.expected]],
+    ["order_ready","boutique_order_ready",common],
+    ["order_collected","boutique_order_collected",common],
+    ["order_delayed","boutique_order_delayed",[...common,dates.previous,dates.revised]],
+  ] as const) {
+    const template="boutique."+event;
+    const item={...job,business:common[1],reference:common[2],event:template,template,boutique:dates};
+    const config={...env,WA_LANGUAGE:"en",WA_TEMPLATES_JSON:JSON.stringify({[template]:name})};
+    let sent=false;
+    const result=await dispatch(item,config,async (_url,init)=>{
+      const body=JSON.parse(String(init?.body));
+      assert.equal(body.biz_opaque_callback_data,item.id);
+      assert.deepEqual(body.template,{name,language:{code:"en"},components:[{type:"body",parameters:values.map(text=>({type:"text",text}))}]});
+      sent=true;
+      return Response.json({messages:[{id:"fixture"}]});
+    });
+    assert.equal(result.outcome,"accepted");
+    assert.ok(sent);
+    const noSend=async()=>assert.fail("unexpected dispatch");
+    assert.equal((await dispatch(item,{...config,NOTIFICATION_MODE:"sandbox"},noSend)).outcome,"sandbox");
+    assert.equal((await dispatch({...item,boutique:{...dates,customer:" "}},config,noSend)).outcome,"failed");
+    if (event==="order_delayed") assert.equal((await dispatch({...item,boutique:{...dates,previous:null}},config,noSend)).outcome,"failed");
+  }
+});
+
+test("customer pairing accepts only original signed text delivered to the configured recipient", async () => {
+  const calls: string[] = [];
+  const message = { id:"fixture", type:"text", from:"919876541208",
+    text:{ body:"Link my WhatsApp to Qevanta account fixture@example.test " + randomUUID() } };
+  async function receive(phone: string, forwarded: boolean, valid: boolean) {
+    const body = JSON.stringify({object:"whatsapp_business_account",entry:[{changes:[{field:"messages",
+      value:{metadata:{phone_number_id:phone},messages:[{...message,context:{forwarded}}]}}]}]});
+    const signature = createHmac("sha256",valid ? env.WA_APP_SECRET : "incorrect").update(body).digest("hex");
+    return handle(new Request("https://example.test/hooks/whatsapp", {method:"POST",body,
+      headers:{"x-hub-signature-256":"sha256="+signature}}), env, async (name,args) => {
+      assert.deepEqual(args,{sender:message.from,message:message.text.body});
+      calls.push(name);
+    });
+  }
+  assert.equal((await receive(env.WA_PHONE_NUMBER_ID,false,false)).status,403);
+  await receive("other",false,true);
+  await receive(env.WA_PHONE_NUMBER_ID,true,true);
+  assert.deepEqual(calls,[]);
+  assert.equal((await receive(env.WA_PHONE_NUMBER_ID,false,true)).status,204);
+  assert.deepEqual(calls,["complete_whatsapp_verification"]);
+});

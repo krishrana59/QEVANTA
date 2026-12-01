@@ -6,13 +6,15 @@ Qevanta is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 adds 
 
 Phase 3 adds live service orders for tailoring, motorcycle repair, appliance repair (including gas stoves), and other service businesses. Owners manage them at `/owner/orders/`. Customers track orders across businesses at `/orders/` using their verified phone number.
 
+For the free hosting pilot, follow the [Supabase Edge and Cloudflare Pages deployment guide](docs/free-pilot.md).
+
 Phase 4 adds consent-based WhatsApp notifications. Run the separate notification worker in sandbox to exercise customer reminders, order updates, and delivery history. The deployment guide covers all three new migrations, environment settings, template variables, provider callbacks, and scheduler installation. [Notification setup and operations](docs/notifications.md)
 
 Phase 5 adds business profiles and onboarding, phone-bound staff invitations, metered test subscriptions, database-backed analytics, and a restricted platform administration area. Owners manage their business at `/owner/workspace/`. [Production checklist, security findings, verification and restore guide](docs/production-readiness.md)
 
 ## Enable service orders
 
-Phase 3 uses the same public Supabase URL, publishable key, and phone OTP configuration as Phase 2. There are **no new environment variables**. Apply the three `20261122...` migrations in order and rebuild the application. Keep `queue_private` outside the Data API's exposed schemas.
+For current order verification, configure the existing Supabase project and follow the [SMS-free customer setup](docs/notifications.md#customer-order-access-and-whatsapp-consent). Keep `queue_private` outside the Data API’s exposed schemas.
 
 | Migration | What it adds |
 | --- | --- |
@@ -35,7 +37,7 @@ Verify that this job appears in the project's Cron dashboard. [Supabase Cron set
 
 Prices and advances are recorded in integer paise. The database calculates the balance. Completion promises use the shop timezone captured on creation. A date without a time is due at the end of that local day. Original and revised promises remain visible. A working order past its deadline is overdue; ready orders await pickup and completed orders retain an actual completion timestamp. Order screens refresh after writes, on return to the tab, and every 30 seconds while visible.
 
-**Privacy and notifications.** Owner searches run inside the selected business. Customer reads require an OTP session and a confirmed Auth phone matching the order fingerprint. Private notes and contact phone fields are excluded from customer responses. Business contact and pickup instructions are customer-visible. Outbox entries for creation, promise changes, delays, pickup readiness, and completion are committed with their originating change. Phase 4 links these events to per-channel jobs for consenting customers and records provider callbacks in the notification history.
+**Privacy and notifications.** Owner searches run inside the selected business. Customer reads require an OTP session and a verified contact matching the order fingerprint. Private notes and contact phone fields are excluded from customer responses. Business contact and pickup instructions are customer-visible. Outbox entries for creation, promise changes, delays, pickup readiness, and completion are committed with their originating change. Phase 4 links these events to per-channel jobs for consenting customers and records provider callbacks in the notification history.
 
 ## Run locally
 
@@ -43,7 +45,7 @@ Use Node.js 22 or newer and npm. Install dependencies with `npm ci`, start `npm 
 
 ## Enable live queues
 
-1. Create a Supabase project. Enable the Email provider, allow new users, and keep Confirm email enabled for owner registration. In the Magic Link email template include the numeric code {{ .Token }}. Configure custom SMTP for pilot recipients outside your Supabase project team. Owner sign-in requires no SMS provider. Customer phone-based tracking separately requires Phone Auth and an SMS provider. Keep SMS provider credentials in Supabase. Set appropriate OTP rate limits for your deployment. [Supabase phone sign-in](https://supabase.com/docs/guides/auth/phone-login)
+1. Create a Supabase project. Enable the Email provider, allow new users, and keep Confirm email enabled for owner registration. In the Magic Link email template include the numeric code {{ .Token }}. Configure custom SMTP for pilot recipients outside your Supabase project team. Owner sign-in requires no SMS provider. Customer Orders uses email OTP and a one-time inbound WhatsApp message to prove phone ownership. Set `NEXT_PUBLIC_WHATSAPP_VERIFICATION_NUMBER` to the receiving number in international digits. Set appropriate OTP rate limits for your deployment.
 2. Apply the SQL files in `supabase/migrations/` to the project in filename order. Each file runs in a transaction. They assume a standard Supabase project with Auth, the Data API, the `anon` and `authenticated` roles, and the default `supabase_realtime` publication. You can use the Supabase SQL editor or the CLI commands below. If your project already has tables with these names, review and reconcile the schema before applying the migrations.
 3. Enable the project's Realtime service. The migration adds `public.queues` to its publication. Limit exposed Data API schemas to the intended public API. Keep `queue_private` and `auth` private.
 4. Copy `.env.example` to `.env.local`. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the same project. The browser only needs the publishable key. Restart the dev server or rebuild the static export after setting these values.
@@ -64,7 +66,7 @@ npx supabase db push
 | Route | Purpose |
 | --- | --- |
 | `/discover/` | Discover registered businesses or browse the example catalog |
-| `/queue/?shop=<business-uuid>` | Shared QR and remote entry point, service selection, SMS verification, token, arrival, cancellation, and live status |
+| `/queue/?shop=<business-uuid>` | Shared QR and remote entry point, service selection, contact-based booking, token, arrival, cancellation, and live status |
 | `/activity/` | Recover active tokens and earlier visits after signing in |
 | `/owner/` | Owner-only business switcher, current service, waiting list, controls, history, configuration, and QR |
 | `/owner/register/` | Phone-verified registration with a closed queue by default |

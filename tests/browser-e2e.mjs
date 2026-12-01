@@ -53,6 +53,7 @@ function localRequest(url, options = {}) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
+  const buyer = crypto.randomUUID();
   const pw = crypto.randomUUID(),
     secret = crypto.randomBytes(36).toString("hex"),
     owner = crypto.randomUUID(),
@@ -128,9 +129,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
  grant usage on schema auth to anon,authenticated;create publication supabase_realtime;`);
     await pg.query(
-      "insert into auth.users values($1,null,null,'owner@example.test',now()),($2,'919999999982',now(),null,null)",
+      "insert into auth.users values($1,null,null,'owner@example.test',now()),($2,'919999999981',now(),null,null)",
       [owner, customer],
     );
+    await pg.query("insert into auth.users(id,email,email_confirmed_at) values ($1,'buyer@example.test',now())",[buyer]);
     for (const file of (await fs.readdir("supabase/migrations")).sort())
       await pg.query(
         await fs.readFile(path.join("supabase/migrations", file), "utf8"),
@@ -174,6 +176,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         SUPABASE_URL: "http://127.0.0.1:45822",
         SUPABASE_SERVICE_ROLE_KEY: serviceJwt,
         NOTIFICATION_CRON_SECRET: cron,
+        WA_APP_SECRET: "local-sandbox-fixture", WA_PHONE_NUMBER_ID: "12345",
         NOTIFICATION_MODE: "sandbox",
         NOTIFICATION_LIVE_APPROVED: "false",
         OPS_ALERT_URL: "",
@@ -189,7 +192,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
     const ownerSession = session(owner, "", "owner@example.test"),
       legacySession = session(owner, "", "", true),
-      customerSession = session(customer, "919999999982");
+      customerSession = session(customer, "919999999981"),
+      buyerSession = session(buyer, "", "buyer@example.test");
     proxy = http.createServer(async (req, res) => {
       const cors = {
         "access-control-allow-origin": base,
@@ -230,14 +234,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         }
         if (
           req.method !== "POST" ||
-          !(input.phone === "+919999999982" || input.email === "owner@example.test") ||
+          !["buyer@example.test", "owner@example.test"].includes(input.email) ||
           (req.url.includes("verify") && input.type !== (input.email ? "email" : "sms")) ||
           (req.url.includes("verify") && input.token !== "123456")
         ) {
           res.writeHead(400, {...cors, "content-type":"application/json"}).end(JSON.stringify({msg:"Invalid verification code"}));
           return;
         }
-        const payload = req.url.includes("verify") ? (input.email ? ownerSession : customerSession) : {};
+        const payload = req.url.includes("verify") ? (input.email === "buyer@example.test" ? buyerSession : ownerSession) : {};
         res
           .writeHead(200, { ...cors, "content-type": "application/json" })
           .end(JSON.stringify(payload));
@@ -405,18 +409,31 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const preview = await localContext(browser, {
       viewport: { width: 320, height: 800 },
     });
-    await preview.addInitScript(
-      (s) => localStorage.setItem("sb-127-auth-token", JSON.stringify(s)),
-      customerSession,
-    );
     const prefs = await preview.newPage();
-    await prefs.goto(base + "/activity/");
+    await prefs.goto(base + "/orders/");
+    await prefs.getByLabel("Email address").fill("buyer@example.test");
+    await prefs.getByRole("button", {name:"Request email code"}).click();
+    await prefs.getByLabel(/Email code for/).fill("123456");
+    await prefs.getByRole("button", {name:"Verify OTP"}).click();
+    await prefs.getByLabel("Your WhatsApp number").fill("+919999999982");
+    await prefs.getByRole("button", {name:"Start verification"}).click();
+    const wa = prefs.getByRole("link", {name:"Open WhatsApp"});
+    await wa.waitFor();
+    const message = new URL(await wa.getAttribute("href")).searchParams.get("text");
+    const event = JSON.stringify({object:"whatsapp_business_account",entry:[{changes:[{field:"messages",value:{
+      metadata:{phone_number_id:"12345"},messages:[{id:"pair-fixture",type:"text",from:"919999999982",text:{body:message}}]
+    }}]}]});
+    const signed = await localRequest("http://127.0.0.1:45825/hooks/whatsapp",{method:"POST",body:event,
+      headers:{"x-hub-signature-256":"sha256="+crypto.createHmac("sha256","local-sandbox-fixture").update(event).digest("hex")}});
+    assert.equal(signed.status,204);
+    await prefs.getByRole("button", {name:"Check verification"}).click();
     await prefs
       .getByRole("button", { name: "Notifications & reminders" })
       .click();
     await prefs
       .getByRole("combobox", { name: /Business/ })
       .selectOption({ index: 1 });
+    assert.equal(await prefs.getByRole("checkbox", { name: /WhatsApp/ }).isChecked(), false);
     await prefs.getByRole("checkbox", { name: /WhatsApp/ }).check();
     await prefs.getByLabel(/Travel time in minutes/).fill("8");
     await Promise.all([
@@ -452,7 +469,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByRole("button", { name: "Create order", exact: true }).click();
     await o.getByText("Order created.", { exact: true }).waitFor();
     await o.getByText("Internal fitting reference", { exact: true }).waitFor();
-    await tick();
+    // Exercise the hosted scheduler adapter through real PostgREST and its service role.
+    const { tsImport } = await import("tsx/esm/api");
+    const { tick: edgeTick } = await tsImport("../supabase/functions/notification-tick/tick.ts", import.meta.url);
+    const { databaseRpc } = await import("../worker/rpc.mjs");
+    const stamp = String(Math.floor(Date.now() / 1000));
+    const signedTick = new Request("http://127.0.0.1/notification-tick", {method:"POST", headers:{
+      "x-qevanta-timestamp":stamp,
+      "x-qevanta-signature":crypto.createHmac("sha256", cron).update("notification-tick:" + stamp).digest("hex"),
+    }});
+    const edgeResult = await edgeTick(signedTick, {NOTIFICATION_MODE:"sandbox", NOTIFICATION_CRON_SECRET:cron},
+      databaseRpc("http://127.0.0.1:45822", serviceJwt));
+    assert.equal(edgeResult.status, 200);
+    assert.equal((await edgeResult.json()).claimed, 1);
     await prefs.reload();
     await prefs
       .getByRole("button", { name: "Notifications & reminders" })
@@ -495,10 +524,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const p = await c.newPage();
     p.setDefaultTimeout(12000);
     await p.goto(base + "/orders/");
-    await p.getByLabel("Mobile number with country code").fill("+919999999982");
-    await p.getByRole("button", { name: "Request SMS code" }).click();
-    await p.getByLabel(/SMS code for/).fill("123456");
-    await p.getByRole("button", { name: "Verify code", exact: true }).click();
+    await p.getByLabel("Email address").fill("buyer@example.test");
+    await p.getByRole("button", { name: "Request email code" }).click();
+    await p.getByLabel(/Email code for/).fill("123456");
+    await p.getByRole("button", { name: "Verify OTP", exact: true }).click();
     await p.getByRole("button", { name: "Track order" }).click();
     await p.getByText("Sleeves prepared", { exact: true }).waitFor();
     await p.getByText("Collect at counter B", { exact: true }).waitFor();
@@ -556,7 +585,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       ).rows[0].n,
       1,
     );
-    await checkWorkspace(o, p, base, tick, pg, customer);
+    const legacyCustomer = await localContext(browser, {});
+    await legacyCustomer.addInitScript(s => localStorage.setItem("sb-127-auth-token",JSON.stringify(s)), customerSession);
+    await checkWorkspace(o, await legacyCustomer.newPage(), base, tick, pg, customer);
+    await legacyCustomer.close();
     console.log(
       "Verified mobile owner and customer notification forms, sandbox worker via signed role and real PostgREST, history and opt-out.",
     );
