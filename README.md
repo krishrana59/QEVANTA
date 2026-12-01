@@ -1,6 +1,6 @@
 # [Qevanta](https://github.com/krishrana59/QEVANTA)
 
-**Less Waiting. More Business.** Planned domain: `qevanta.in`.
+**Less Waiting. More Business.** [Official website](https://www.qevanta.in/)
 
 Qevanta is a mobile-first Next.js PWA for neighborhood businesses. Phase 2 adds persistent, phone-verified queues on Supabase. The Phase 1 example catalog, saved listings, simulated service orders, local workspaces, and offline fallback are still available.
 

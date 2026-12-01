@@ -13,6 +13,7 @@ import { QueueSession } from "@/components/live/session";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import Link from "next/link";
 export const metadata: Metadata = {
+  metadataBase: new URL("https://www.qevanta.in"),
   title: {
     default: "Qevanta — Less Waiting. More Business.",
     template: "%s | Qevanta",

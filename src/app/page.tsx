@@ -17,6 +17,8 @@ import { CategoryIcon } from "@/components/category";
 import { BusinessCard } from "@/components/business-card";
 import { LiveFeatured } from "@/components/live/featured";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
+export const metadata = { alternates: { canonical: "/" } };
+
 export default function Home() {
   const live = Boolean(getSupabasePublicConfig());
   return (
