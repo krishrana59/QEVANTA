@@ -102,8 +102,8 @@ export function useResource<T>(
 export function useDirectory() {
   return useResource("directory", null, loadDirectory);
 }
-export function useShop(shop: string, page = 0) {
-  const load = useCallback(() => loadSnapshot(shop, page), [shop, page]);
+export function useShop(shop: string, page = 0, guest = false) {
+  const load = useCallback(() => loadSnapshot(shop, page, guest), [shop, page, guest]);
   return useResource(shop + "/" + page, shop, load);
 }
 export function useCommand(refresh: () => void) {

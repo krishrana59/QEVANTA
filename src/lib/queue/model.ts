@@ -45,6 +45,7 @@ const tokenSchema = z.object({
   id: z.uuid(),
   number: z.number(),
   service_name: z.string(),
+  customer_name: z.string().nullish(),
   status: z.enum([
     "waiting",
     "called",

@@ -175,7 +175,7 @@ function Desk({
           <article key={t.id} className="live-token">
             <div>
               <strong>
-                #{t.number} · {t.service_name}
+                #{t.number} · {t.service_name}{t.customer_name && " · " + t.customer_name}
               </strong>
               <p>
                 {t.status} · {arrivalLabel[t.arrival]}
@@ -235,7 +235,7 @@ function Desk({
           waiting.map((t) => (
             <div className="live-token" key={t.id}>
               <strong>
-                #{t.number} · {t.service_name}
+                #{t.number} · {t.service_name}{t.customer_name && " · " + t.customer_name}
               </strong>
               <span>{arrivalLabel[t.arrival]}</span>
             </div>

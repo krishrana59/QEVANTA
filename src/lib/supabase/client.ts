@@ -38,6 +38,7 @@ type CommandArgs = OrderCommands &
       desired: "open" | "paused" | "closed";
       expected: "open" | "paused" | "closed";
     };
+    join_contact_queue: { shop: string; service: string; request_key: string; customer_name: string; mobile: string };
     join_queue: { shop: string; service: string; request_key: string };
     serve_queue: {
       shop: string;
@@ -63,6 +64,7 @@ type Database = {
         K extends
           | "register_queue_business"
           | "save_queue_service"
+          | "join_contact_queue"
           | "join_queue"
           | "register_order_business"
           | "create_service_order"
@@ -112,6 +114,23 @@ export function supabase() {
     },
   ));
 }
+// A QR visit must never replace the owner's email session in the same browser.
+let guestClient: ReturnType<typeof createClient<Database>> | undefined;
+export function bookingClient(guest: boolean) {
+  if (!guest) return supabase();
+  if (!config) throw new Error("Queue booking needs a Supabase connection.");
+  return guestClient ??= createClient<Database>(config.url, config.publishableKey, {
+    auth: { storageKey: "qevanta-guest-" + new URL(config.url).host, detectSessionInUrl: false },
+  });
+}
+export async function ensureBookingSession(captchaToken: string) {
+  const auth = bookingClient(true).auth;
+  const { data, error } = await auth.getSession();
+  if (error) throw error;
+  if (data.session) return;
+  const signup = await auth.signInAnonymously({ options: { captchaToken } });
+  if (signup.error) throw signup.error;
+}
 export async function loadDirectory() {
   const { data, error } = await supabase()
     .rpc("queue_directory", {})
@@ -122,8 +141,8 @@ export async function loadDirectory() {
     );
   return directorySchema.parse(data);
 }
-export async function loadSnapshot(shop: string, history_page: number) {
-  const { data, error } = await supabase()
+export async function loadSnapshot(shop: string, history_page: number, guest = false) {
+  const { data, error } = await bookingClient(guest)
     .rpc("queue_snapshot", { shop, history_page })
     .abortSignal(AbortSignal.timeout(15000));
   if (error)
@@ -133,8 +152,9 @@ export async function loadSnapshot(shop: string, history_page: number) {
 export async function command<K extends keyof CommandArgs>(
   name: K,
   args: CommandArgs[K],
+  guest = false,
 ) {
-  const { data, error } = await supabase()
+  const { data, error } = await bookingClient(guest)
     .rpc(name, args)
     .abortSignal(AbortSignal.timeout(20000));
   if (error)
@@ -146,6 +166,7 @@ export async function command<K extends keyof CommandArgs>(
     [
       "register_queue_business",
       "save_queue_service",
+      "join_contact_queue",
       "join_queue",
       "register_order_business",
       "create_service_order",

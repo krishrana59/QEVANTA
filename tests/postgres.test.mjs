@@ -444,3 +444,21 @@ test("OTP, RLS, restricted writes, private identifiers, and cross-shop authoriza
   const other = await shop();
   await assert.rejects(serve(other, "next", t), /Unknown token/);
 });
+
+test("contact bookings isolate sessions, normalize mobile numbers, and limit repeat admissions", async () => {
+  const s = await shop(), a = await person(), b = await person();
+  const book = (u, phone, key=randomUUID()) => request(u,
+    "select public.join_contact_queue($1,$2,$3,'Asha',$4) value",[s.id,s.service,key,phone],"anonymous");
+  await assert.rejects(book(null,"9876543210"), /permission denied/);
+  await assert.rejects(book(a,"1234567890"), /valid Indian/);
+  const k=randomUUID(), t=await book(a,"+91 98765 43210",k);
+  assert.equal(await book(a,"9876543210",k),t);
+  await assert.rejects(book(b,"9876543210"),/active token/);
+  await assert.rejects(act(s,b,t,"cancel"),/Token unavailable/);
+  assert.deepEqual((await snapshot(s,b)).tokens,[]);
+  assert.equal((await snapshot(s,owner)).tokens[0].customer_name,"Asha");
+  assert.equal((await pool.query("select verification_id from public.queue_tokens where id=$1",[t])).rows[0].verification_id,null);
+  await act(s,a,t,"cancel");
+  for(let i=1;i<5;i++) await act(s,a,await book(a,"9876543210"),"cancel");
+  await assert.rejects(book(b,"919876543210"),/Too many bookings/);
+});

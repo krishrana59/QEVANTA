@@ -1,14 +1,15 @@
 "use client";
-import { useRef, useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Notifications } from "../notifications";
 import { useSearchParams } from "next/navigation";
 import { z } from "zod";
 import { money } from "@/lib/catalog";
 import { estimateWaits } from "@/lib/queue/estimate";
-import { command, liveConfigured } from "@/lib/supabase/client";
+import { command, ensureBookingSession, liveConfigured } from "@/lib/supabase/client";
 import type { Snapshot } from "@/lib/queue/model";
-import { PhoneAccess, useQueueSession } from "./session";
+import { OtpChallenge } from "./otp-challenge";
+import { useQueueSession } from "./session";
 import { useCommand, useShop } from "./use-queue";
 import {
   LoadProblem,
@@ -36,8 +37,8 @@ export function PublicQueue() {
   return <QueueView key={shop} shop={shop!} />;
 }
 function QueueView({ shop }: { shop: string }) {
-  const result = useShop(shop);
   const { user } = useQueueSession();
+  const result = useShop(shop, 0, !user);
   if (result.error)
     return (
       <div className="container page">
@@ -72,6 +73,11 @@ function QueueBody({
   const { user } = useQueueSession();
   const { busy, error, run } = useCommand(refresh);
   const available = s.services.filter((v) => v.available);
+  const [name, setName] = useState("");
+  const [mobile, setMobile] = useState(user?.phone ?? "");
+  const [captcha, setCaptcha] = useState("");
+  const [challenge, setChallenge] = useState(0);
+  const sitekey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
   const [selection, setSelection] = useState("");
   const service = available.find((v) => v.id === selection) ?? available[0];
   const keyRef = useRef<string | null>(null);
@@ -87,6 +93,34 @@ function QueueBody({
     s.within_hours &&
     s.workload.length < s.queue.capacity;
   const mine = s.tokens.find((t) => t.mine);
+  function join(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(async () => {
+      if (!service) return;
+      const digits = mobile.trim().replace(/[ ()-]/g, "");
+      if (!/^(?:\+?91)?[6-9][0-9]{9}$/.test(digits))
+        throw new Error("Enter a valid Indian mobile number.");
+      if (!name.trim()) throw new Error("Enter your name.");
+      if (!user) {
+        try {
+          await ensureBookingSession(captcha);
+        } catch (error) {
+          setCaptcha("");
+          setChallenge(n => n + 1);
+          throw error;
+        }
+      }
+      keyRef.current ??= crypto.randomUUID();
+      await command("join_contact_queue", {
+        shop: s.business.id,
+        service: service.id,
+        request_key: keyRef.current,
+        customer_name: name.trim(),
+        mobile: digits,
+      }, !user);
+      keyRef.current = null;
+    });
+  }
   return (
     <div className="container page">
       <Link className="back" href="/discover/">
@@ -132,14 +166,12 @@ function QueueBody({
             ))}
             {!available.length && <p>No services are available.</p>}
           </div>
-          <h3 className="section-space">Phone verification</h3>
-          <PhoneAccess />
-          {user && <Notifications shop={s.business.id} />}
+          {user?.phone_confirmed_at && <Notifications shop={s.business.id} />}
         </section>
         <aside className="panel">
           <h2>{mine ? "Your queue token" : "Join the queue"}</h2>
           {mine ? (
-            <TokenCard ticket={mine} snapshot={s} now={now} refresh={refresh} />
+            <TokenCard ticket={mine} guest={!user} snapshot={s} now={now} refresh={refresh} />
           ) : (
             <>
               <div className="visit-summary">
@@ -159,36 +191,32 @@ function QueueBody({
                       : "Queue capacity reached."}
                 </p>
               )}
-              <button
-                className="button primary full"
-                disabled={busy || !user || !service || !accepting}
-                onClick={() =>
-                  run(async () => {
-                    if (!service) return;
-                    keyRef.current ??= crypto.randomUUID();
-                    await command("join_queue", {
-                      shop: s.business.id,
-                      service: service.id,
-                      request_key: keyRef.current,
-                    });
-                    keyRef.current = null;
-                  })
-                }
-              >
-                {busy
-                  ? "Requesting token…"
-                  : user
-                    ? "Join queue"
-                    : "Verify your phone to join"}
-              </button>
+              <form className="form-panel" onSubmit={join}>
+                <label>
+                  Your name
+                  <input autoComplete="name" required maxLength={80} value={name}
+                    onChange={e => setName(e.target.value)} />
+                </label>
+                <label>
+                  Indian mobile number
+                  <input type="tel" autoComplete="tel" required maxLength={24}
+                    placeholder="9876543210 or +91 9876543210" value={mobile}
+                    onChange={e => setMobile(e.target.value)} />
+                </label>
+                {!user && sitekey && (
+                  <OtpChallenge key={challenge} sitekey={sitekey} onToken={setCaptcha} />
+                )}
+                <button className="button primary full"
+                  disabled={busy || !service || !accepting || (!user && !!sitekey && !captcha)}>
+                  {busy ? "Requesting token…" : "Join queue"}
+                </button>
+              </form>
             </>
           )}
           {error && <p role="alert">{error}</p>}
-          <Link href="/activity/" className="text-link">
-            My activity
-          </Link>
+          {user && <Link href="/activity/" className="text-link">My activity</Link>}
           <p className="sample-caption">
-            Wait times are approximate and change as the queue moves.
+            Reopen this queue in the same browser to manage your token. Wait times are approximate and change as the queue moves.
           </p>
         </aside>
       </div>

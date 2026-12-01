@@ -52,7 +52,9 @@ export function TokenCard({
   snapshot,
   now,
   refresh,
+  guest = false,
 }: {
+  guest?: boolean;
   ticket: QueueToken;
   snapshot: Snapshot;
   now: number;
@@ -72,7 +74,7 @@ export function TokenCard({
         shop: snapshot.business.id,
         ticket: t.id,
         action,
-      }),
+      }, guest),
     );
   const waiting = t.status === "waiting" || t.status === "called";
   return (

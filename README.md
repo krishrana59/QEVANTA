@@ -90,7 +90,7 @@ Use separate browser profiles or devices for an owner and a customer. Test the p
 | `202611210002_queue_commands.sql` | Authorized, transactional registration, configuration, service editing, token creation, queue control, and customer actions |
 | `202611210003_queue_views.sql` | Directory and queue snapshots with caller-scoped ticket details and paginated history |
 
-Clients perform mutations through scoped PostgreSQL functions. Each function uses a fixed search path and checks the authenticated customer's identity or the shop's owner membership. Phone verification checks the confirmed Auth phone and the OTP session claim. Auth stores the phone number, and a private salted fingerprint enforces duplicate prevention. Public queue workloads contain timing and ordinal data. Customer IDs, phone numbers, and private token IDs are excluded from the public snapshot.
+Clients perform mutations through scoped PostgreSQL functions. Each function uses a fixed search path and checks the authenticated customer's identity or the shop's owner membership. QR bookings use a browser session for token access and a salted phone fingerprint for duplicate prevention. Existing phone-verified sessions can still receive consented reminders. Public queue workloads contain timing and ordinal data. Customer IDs, phone numbers, and private token IDs are excluded from the public snapshot.
 
 Queue events provide persistent inputs for Phase 4. Notification preferences default to disabled. The notification worker checks current queue state, consent, and channel settings at dispatch.
 
@@ -105,7 +105,7 @@ npm run build
 
 The tests start a disposable PostgreSQL cluster on loopback, install an Auth role/claims fixture, and apply the actual migrations. Independent connections exercise concurrent admissions, duplicate phones, retries, capacity, transitions, grace periods, tenant isolation, and access control. Deterministic estimate tests cover parallel providers, elapsed service, paused queues, and removal of skipped work. Run the test suite as a regular OS user. The embedded database binaries are development dependencies. The suite does not send SMS or require a production database.
 
-For the live deployment acceptance check, verify a real SMS code and keep the same queue open on two independent devices. Confirm that owner actions update the customer page and that refresh restores the active token. Production builds export `out/` for static hosting with directory indexes. The service worker supplies an offline fallback. Queue mutations require connectivity.
+For the live deployment acceptance check, book with a name and Indian mobile number and keep the same queue open on two independent devices. Confirm that owner actions update the customer page and that refresh restores the active token. Production builds export `out/` for static hosting with directory indexes. The service worker supplies an offline fallback. Queue mutations require connectivity.
 
 The PostgreSQL suite also tests the Phase 3 upgrade with preexisting queue businesses, versioned workflows, multiple orders per customer, concurrent owner changes, idempotent outbox events, local deadlines, and cross-business privacy. For a hosted order acceptance check, create an order using a consenting test customer's phone, sign in separately, and compare their timeline before and after a ready-for-pickup transition. With a channel enabled and consent recorded, the next worker run processes the corresponding delivery.
 
@@ -130,6 +130,8 @@ Illustrative photography from Unsplash and Pexels. Pexels photographers include 
 
 ### Existing anonymous workspaces
 
-Apply migration `202611300002_permanent_owner_email.sql` after the preceding migrations. Under Authentication > Sign In / Providers, enable Allow manual linking for recovery and disable Allow anonymous sign-ins for new sessions. An existing anonymous owner should open /owner/ in the original signed-in browser, link an unused email, and verify its code before signing out. Linking keeps the same Auth user ID and business memberships. Future logins use the same email on any device.
+Apply migration `202611300002_permanent_owner_email.sql` after the preceding migrations. Under Authentication > Sign In / Providers, enable Allow manual linking for recovery and enable Allow anonymous sign-ins for isolated customer QR sessions. An existing anonymous owner should open /owner/ in the original signed-in browser, link an unused email, and verify its code before signing out. Linking keeps the same Auth user ID and business memberships. Future logins use the same email on any device.
 
 If the original session was lost or the email belongs to another account, contact the project administrator. Require independent, non-public evidence of ownership and a confirmed destination Auth user. Record the approval and both user IDs, then transfer only the verified business membership in a reviewed database transaction. A public business name or contact phone is insufficient for recovery.
+
+Guest queue booking requires migration `202611300003_contact_queue_booking.sql` and **Authentication → Sign In / Providers → Allow anonymous sign-ins**. Configure Cloudflare Turnstile in Supabase Auth with `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel for bot protection. Guests manage their token in the browser they booked from. The entered phone is stored as a salted fingerprint and does not prove phone ownership or authorize order tracking.

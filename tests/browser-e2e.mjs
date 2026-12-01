@@ -209,6 +209,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const input = JSON.parse(body.toString() || "{}");
         const path = new URL(req.url,base);
         const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
+        if (path.pathname === "/auth/v1/signup" && req.method === "POST" && !input.email && !input.phone) {
+          const id = crypto.randomUUID();
+          await pg.query("insert into auth.users(id) values($1)",[id]);
+          return json(200,session(id,"","",true));
+        }
         if (path.pathname === "/auth/v1/logout" && req.method === "POST") return res.writeHead(204,cors).end();
         if (path.pathname === "/auth/v1/user" && req.method === "PUT" &&
             req.headers.authorization === "Bearer "+legacySession.access_token && input.email === ownerSession.user.email)
@@ -633,6 +638,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await customerPage
     .getByRole("button", { name: "Save my preferences" })
     .click();
+  await customerPage.getByLabel("Your name").fill("Existing customer");
   await customerPage
     .getByRole("button", { name: "Join queue", exact: true })
     .click();
@@ -655,6 +661,27 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await ownerPage.getByRole("button", { name: /Call next/ }).click();
   await ownerPage.getByRole("button", { name: "Complete & next" }).click();
   await ownerPage.getByText(/Haircut · completed/).waitFor();
+  await ownerPage.getByRole("button",{name:"Show QR code"}).click();
+  const qrUrl = await ownerPage.getByRole("link",{name:"Open business page"}).getAttribute("href");
+  const guestContext = await localContext(ownerPage.context().browser(),{viewport:{width:360,height:800}});
+  const mobile = await guestContext.newPage();
+  const otpCalls = [];
+  mobile.on("request",req => { if (req.url().includes("/auth/v1/otp")) otpCalls.push(req.url()); });
+  await mobile.goto(base+qrUrl);
+  await mobile.getByLabel("Your name").fill("Asha");
+  await mobile.getByLabel("Indian mobile number").fill("9876543210");
+  await mobile.getByRole("button",{name:"Join queue",exact:true}).click();
+  await mobile.getByRole("heading",{name:"Your queue token"}).waitFor();
+  await mobile.reload();
+  await mobile.getByRole("button",{name:"Confirm arrival"}).click();
+  await mobile.getByText(/Arrival · Arrived/).waitFor();
+  await ownerPage.reload();
+  await ownerPage.getByText(/Haircut · Asha/).first().waitFor();
+  await mobile.getByRole("button",{name:"Cancel token"}).click();
+  await mobile.getByRole("button",{name:"Confirm cancellation"}).click();
+  await mobile.getByText(/Haircut · cancelled/).waitFor();
+  assert.deepEqual(otpCalls,[]);
+  await guestContext.close();
   await pg.query("insert into queue_private.platform_admins values ($1)", [
     adminId,
   ]);
