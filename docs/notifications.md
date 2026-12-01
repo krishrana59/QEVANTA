@@ -14,7 +14,7 @@ The static frontend and incoming Meta webhook share the Qevanta Vercel project. 
    | `SUPABASE_URL` | Existing Qevanta Supabase project URL |
    | `SUPABASE_SERVICE_ROLE_KEY` | Existing project's server-only service_role JWT |
 
-2. Deploy the commit on `main` to the existing Vercel project. Redeploy after changing environment variables. Use the repository root as the project root. The frontend build outputs to `out/`, and Vercel builds `api/whatsapp.ts` as an on-demand Node function.
+2. Deploy the commit on `main` to the existing Vercel project. Redeploy after changing environment variables. Use the repository root as the project root. The frontend build outputs to `out/`, and Vercel builds `api/whatsapp.mjs` as an on-demand Node function.
 3. Run `curl -i https://www.qevanta.in/hooks/whatsapp` without credentials. Expect **403** from the deployed callback. In Meta → WhatsApp → Configuration → Webhook, enter `https://www.qevanta.in/hooks/whatsapp`, supply the matching verify token, select **Verify and save**, and subscribe to **messages** for the intended WhatsApp Business Account.
 4. Send a signed test event from Meta. A valid event returns **204**. Check receipt or STOP processing with a matching sender and applicable delivery or consent record. Outbound sends continue to use the scheduled worker below. The webhook requires no database migration.
 

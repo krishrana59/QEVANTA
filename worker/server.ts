@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { handle } from "./handlers";
 import { alertOperations, validateWorkerEnv } from "./operations";
-import { databaseRpc } from "./rpc";
+import { databaseRpc } from "./rpc.mjs";
 const { base, key, port } = validateWorkerEnv(process.env);
 
 const rpc = databaseRpc(base, key);

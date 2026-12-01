@@ -1,5 +1,7 @@
 import { test } from "node:test";
-import callback from "../api/whatsapp";
+import handler from "../api/whatsapp.mjs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { dispatch, type Job } from "../worker/providers";
@@ -32,24 +34,27 @@ const env = {
 test("Vercel callback preserves signed bytes and rejects oversized bodies", async () => {
   const keys = ["WA_VERIFY_TOKEN", "WA_PHONE_NUMBER_ID", "WA_APP_SECRET"] as const;
   const previous = keys.map(key => process.env[key]);
+  const server = createServer(handler);
+  await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   try {
     for (const key of keys) process.env[key] = env[key];
-    const url = "https://example.test/api/whatsapp";
-    const get = (token: string) => callback.fetch(new Request(url+"?hub.mode=subscribe&hub.verify_token="+token+"&hub.challenge=007"));
+    const url = "http://127.0.0.1:"+(server.address() as AddressInfo).port+"/api/whatsapp";
+    const get = (token: string) => fetch(new Request(url+"?hub.mode=subscribe&hub.verify_token="+token+"&hub.challenge=007"));
     assert.equal((await get("incorrect")).status,403);
     const verified = await get(env.WA_VERIFY_TOKEN);
     assert.equal(verified.headers.get("cache-control"),"no-store");
     assert.equal(await verified.text(),"007");
     const body = '{ "object": "whatsapp_business_account", "entry": [] }\n';
     const signature = "sha256="+createHmac("sha256",env.WA_APP_SECRET).update(body).digest("hex");
-    const post = (body: string) => callback.fetch(new Request(url,{
+    const post = (body: string) => fetch(new Request(url,{
       method:"POST", headers:{"X-Hub-Signature-256":signature}, body,
     }));
     assert.equal((await post(body)).status,204);
     assert.equal((await post(body.trim())).status,403);
     assert.equal((await post("x".repeat(256*1024+1))).status,413);
-    assert.equal((await callback.fetch(new Request(url,{method:"DELETE"}))).status,405);
+    assert.equal((await fetch(new Request(url,{method:"DELETE"}))).status,405);
   } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
     keys.forEach((key,i) => {
       if(previous[i] === undefined) delete process.env[key];
       else process.env[key] = previous[i];
