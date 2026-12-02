@@ -17,12 +17,14 @@ import { CategoryIcon } from "@/components/category";
 import { BusinessCard } from "@/components/business-card";
 import { LiveFeatured } from "@/components/live/featured";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
+import { RestoreOwnerHome } from "@/components/platform/shared";
 export const metadata = { alternates: { canonical: "/" } };
 
 export default function Home() {
   const live = Boolean(getSupabasePublicConfig());
   return (
     <>
+      <RestoreOwnerHome />
       <section className="hero">
         <div className="hero-image">
           <Image

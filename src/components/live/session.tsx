@@ -9,8 +9,6 @@ import {
 } from "react";
 import type { User } from "@supabase/supabase-js";
 import { liveConfigured, supabase } from "@/lib/supabase/client";
-import { useRouter } from "next/navigation";
-import { ownerDestination } from "@/lib/owner-auth";
 import { OtpChallenge } from "./otp-challenge";
 const Session = createContext<{ user: User | null; ready: boolean }>({
   user: null,
@@ -34,7 +32,6 @@ export function PhoneAccess({ emailLogin = false, customer = false }: { emailLog
   const { user, ready } = useQueueSession();
   const linking = !customer && emailLogin && !!user?.is_anonymous;
   const signedIn = user && !linking && !(customer && user.is_anonymous);
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("+91");
   const sitekey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
@@ -101,15 +98,6 @@ export function PhoneAccess({ emailLogin = false, customer = false }: { emailLog
           );
         throw result.error;
       }
-      if (
-        !signedIn &&
-        verifying &&
-        emailLogin &&
-        ["/owner", "/owner/register"].includes(
-          location.pathname.replace(/\/$/, ""),
-        )
-      )
-        router.replace(await ownerDestination());
       if (signedIn || verifying) {
         setCode("");
         setSent(false);

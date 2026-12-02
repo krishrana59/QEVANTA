@@ -139,3 +139,12 @@ If the original session was lost or the email belongs to another account, contac
 Guest queue booking requires migration `202611300003_contact_queue_booking.sql` and **Authentication → Sign In / Providers → Allow anonymous sign-ins**. Configure Cloudflare Turnstile in Supabase Auth with `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel for bot protection. Guests manage their token in the browser they booked from. The entered phone is stored as a salted fingerprint and does not prove phone ownership or authorize order tracking.
 
 Apply `202612010001_category_registration.sql` to enable category-specific registration. It merges the former boutique and tailor labels in place, retains their existing queues and order histories, and reserves workspace creation for the email-verified onboarding RPC. Existing owner names remain unset until supplied; new registrations require one. Order businesses can set or clear paired opening and closing times in workspace settings.
+
+## Phase 4 dashboard roadmap
+
+- **4.1 Workspace and owner login.** Restore the email OTP session and open a category dashboard. Switch authorized businesses from the workspace selector. Use **Register another business** to add a second workspace.
+- **4.2 Customer management.** Add a private customer directory with order and visit history.
+- **4.3 Revenue, expenses and profit.** Separate order value, outstanding balances, confirmed collections and expenses.
+- **4.4 Analytics and reporting.** Add business-specific reports with tenant-local reporting periods.
+
+Staff management is deferred for the initial launch. Existing invitation links remain valid under the original policies. Existing owners can access the legacy controls directly at `/owner/workspace/?business=<business-id>&settings=staff`. Queue operations, service orders and WhatsApp updates remain part of the pilot.

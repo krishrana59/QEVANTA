@@ -11,6 +11,7 @@ export const workspacesSchema = z.array(
   z.object({
     business_id: z.uuid(),
     manager: z.boolean().optional(),
+    can_create: z.boolean().default(false),
     name: z.string(),
     category,
     contact: z.string(),

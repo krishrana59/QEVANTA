@@ -1,11 +1,8 @@
 "use client";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { queueUrl, type Snapshot } from "@/lib/queue/model";
 import { command } from "@/lib/supabase/client";
-import { PhoneAccess, useQueueSession } from "./session";
-import { useCommand, useDirectory, useShop } from "./use-queue";
+import { useCommand, useShop } from "./use-queue";
 import {
   arrivalLabel,
   LoadProblem,
@@ -15,71 +12,7 @@ import {
 import { QueueSettings } from "./configure";
 import { PrintableQr } from "../business-qr";
 import { Notifications } from "../notifications";
-import { Workspace } from "../platform/workspace";
-export function LiveOwner() {
-  const business = useSearchParams().get("business");
-  return business ? <QueueDesk /> : <Workspace />;
-}
-function QueueDesk() {
-  const { user } = useQueueSession();
-  const result = useDirectory();
-  const [chosen, setChosen] = useState("");
-  const requested = useSearchParams().get("business");
-  const shops = result.data?.filter((b) => b.owned && b.state) ?? [];
-  const shop = shops.find((b) => b.id === (chosen || requested)) ?? shops[0];
-  return (
-    <div className="container page">
-      <span className="eyebrow">Qevanta business workspace</span>
-      <div className="section-heading">
-        <h1>Owner dashboard</h1>
-        <Link className="button secondary" href="/owner/register/">
-          Register a business
-        </Link>
-      </div>
-      <PhoneAccess emailLogin />
-      <Link className="button secondary" href="/owner/workspace/">
-        Business workspace &amp; plans
-      </Link>
-      {user && !user.is_anonymous && (
-        <>
-          {result.error ? (
-            <LoadProblem message={result.error} retry={result.refresh} />
-          ) : !result.data ? (
-            <p role="status">Loading workspaces…</p>
-          ) : !shop ? (
-            <p>
-              No queue workspaces yet. Register your shop to configure its
-              queue.
-            </p>
-          ) : (
-            <>
-              <div className="workspace-bar">
-                <label>
-                  Business workspace
-                  <select
-                    value={shop.id}
-                    onChange={(e) => setChosen(e.target.value)}
-                  >
-                    {shops.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <Link className="text-link" href={queueUrl(shop.id)}>
-                  Public queue page
-                </Link>
-              </div>
-              <OwnerShop key={shop.id + user.id} shop={shop.id} />
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-function OwnerShop({ shop }: { shop: string }) {
+export function OwnerShop({ shop }: { shop: string }) {
   const [page, setPage] = useState(0);
   const r = useShop(shop, page);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;

@@ -1,7 +1,6 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { liveConfigured } from "@/lib/supabase/client";
 import type { OrderWorkspace } from "@/lib/orders/model";
 import { orderWorkspaces } from "@/lib/orders/api";
@@ -14,46 +13,20 @@ import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
 import { OrderSettings } from "./settings";
-export function OrderDashboard({ owner = false }: { owner?: boolean }) {
+export function OrderDashboard() {
   const { user, ready } = useQueueSession();
   return (
     <div className="container page">
-      <Link className="back" href={owner ? "/owner/" : "/activity/"}>
-        {owner ? "Owner dashboard" : "My activity"}
-      </Link>
-      <span className="eyebrow">
-        {owner ? "Qevanta business workspace" : "Qevanta customer dashboard"}
-      </span>
-      <h1>{owner ? "Order management" : "My service orders"}</h1>
-      {owner && (
-        <Link className="text-link" href="/owner/workspace/">
-          Business workspace &amp; plans
-        </Link>
-      )}
-      {!liveConfigured ? (
-        <div className="panel">
-          <h2>Service orders need a connected workspace</h2>
-          <p>Live tracking becomes available when Supabase is configured.</p>
-          <Link
-            className="text-link"
-            href={owner ? "/owner/?demo=1" : "/activity/?demo=1"}
-          >
-            Open Phase 1 demo
-          </Link>
-        </div>
-      ) : (
+      <Link className="back" href="/activity/">My activity</Link>
+      <span className="eyebrow">Qevanta customer dashboard</span>
+      <h1>My service orders</h1>
+      {liveConfigured ? (
         <>
-          <PhoneAccess emailLogin customer={!owner} />
+          <PhoneAccess emailLogin customer />
           {!ready ? (
-            <p role="status">Restoring session…</p>
+            <p role="status">Restoring session...</p>
           ) : !user || user.is_anonymous ? (
-            <p>
-              {owner
-                ? "Verify your email to manage business orders."
-                : "Sign in with your email code to access customer verification."}
-            </p>
-          ) : owner ? (
-            <OwnerOrders key={user.id} />
+            <p>Sign in with your email code to access customer verification.</p>
           ) : (
             <CustomerContact key={user.id}>
               <Notifications />
@@ -61,49 +34,23 @@ export function OrderDashboard({ owner = false }: { owner?: boolean }) {
             </CustomerContact>
           )}
         </>
+      ) : (
+        <div className="panel">
+          <h2>Service orders need a connected workspace</h2>
+          <p>Live tracking becomes available when Supabase is configured.</p>
+          <Link className="text-link" href="/activity/?demo=1">Open Phase 1 demo</Link>
+        </div>
       )}
     </div>
   );
 }
-function OwnerOrders() {
+export function OwnerOrders({ shop }: { shop: string }) {
   const r = useResource("order-workspaces", null, orderWorkspaces, false);
-  const requested = useSearchParams().get("business");
-  const [chosen, setChosen] = useState("");
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
-  if (!r.data) return <p role="status">Loading order workspaces…</p>;
-  const current =
-    r.data.find((w) => w.business_id === (chosen || requested)) ?? r.data[0];
-  return (
-    <>
-      {current && (
-        <div className="workspace-bar">
-          <label>
-            Business workspace
-            <select
-              value={current.business_id}
-              onChange={(e) => {
-                setChosen(e.target.value);
-              }}
-            >
-              {r.data.map((w) => (
-                <option key={w.business_id} value={w.business_id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
-      <Link className="text-link" href="/owner/register/">Register a business</Link>
-      {current && (
-        <ShopOrders
-          key={current.business_id}
-          workspace={current}
-          refresh={r.refresh}
-        />
-      )}
-    </>
-  );
+  if (!r.data) return <p role="status">Loading order workspace?</p>;
+  const workspace = r.data.find((w) => w.business_id === shop);
+  if (!workspace) return <p role="alert">Order management is unavailable for this business.</p>;
+  return <ShopOrders key={shop} workspace={workspace} refresh={r.refresh} />;
 }
 function ShopOrders({
   workspace,
@@ -126,7 +73,8 @@ function ShopOrders({
         ]
           .filter(
             ([key]) =>
-              workspace.manager !== false || ["list", "create"].includes(key),
+              (workspace.manager !== false || ["list", "create"].includes(key)) &&
+              (workspace.can_create || !["create", "settings"].includes(key)),
           )
           .map(([key, label]) => (
             <button
@@ -146,7 +94,7 @@ function ShopOrders({
         <PaymentSettings shop={workspace.business_id} />
       ) : view === "notifications" ? (
         <Notifications shop={workspace.business_id} owner />
-      ) : view === "create" ? (
+      ) : view === "create" && workspace.can_create ? (
         <CreateOrderForm
           workspace={workspace}
           onCreated={(id) => {
@@ -154,7 +102,7 @@ function ShopOrders({
             setView("list");
           }}
         />
-      ) : view === "settings" ? (
+      ) : view === "settings" && workspace.can_create ? (
         <OrderSettings workspace={workspace} refresh={refresh} />
       ) : (
         <>

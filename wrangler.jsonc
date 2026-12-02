@@ -2,5 +2,9 @@
   "name": "qevanta",
   "pages_build_output_dir": "./out",
   "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_compat"]
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "SUPABASE_URL": "https://xwaomlggrhfsvqjfldlt.supabase.co",
+    "WA_PHONE_NUMBER_ID": "1399666966571096"
+  }
 }

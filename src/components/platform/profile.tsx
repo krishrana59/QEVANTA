@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
 import {
   categories,
@@ -10,6 +10,7 @@ import {
   platform,
   profile,
   workspaceUrl,
+  workspaces,
 } from "@/lib/platform";
 import { liveConfigured } from "@/lib/supabase/client";
 import { useQueueSession } from "../live/session";
@@ -103,7 +104,7 @@ export function Registration({ demo = false }: { demo?: boolean }) {
       ) : (
         <Access emailLogin>
           {user?.email_confirmed_at ? (
-            <RegistrationForm />
+            <LiveRegistration />
           ) : (
             <p>Sign out and verify your email to register a business.</p>
           )}
@@ -111,6 +112,19 @@ export function Registration({ demo = false }: { demo?: boolean }) {
       )}
     </div>
   );
+}
+function LiveRegistration() {
+  const router = useRouter();
+  const createAnother = useSearchParams().get("new") === "1";
+  const memberships = usePlatformRead("tenant_workspaces", {}, workspaces);
+  const returningOwner = memberships.data?.some((business) => business.role === "owner");
+  useEffect(() => {
+    if (returningOwner && !createAnother && !memberships.error) router.replace("/owner/");
+  }, [createAnother, memberships.error, returningOwner, router]);
+  if (!memberships.data || memberships.error)
+    return <ReadState {...memberships} retry={memberships.refresh} />;
+  if (returningOwner && !createAnother) return <p role="status">Opening your workspace...</p>;
+  return <RegistrationForm />;
 }
 function RegistrationForm({ demo = false }: { demo?: boolean }) {
   const [category, setCategory] = useState<(typeof categories)[number]>(

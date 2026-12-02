@@ -189,8 +189,16 @@ const act = (s, u, t, action) =>
     action,
   ]);
 
-orderTests({ request, shop, owner, guest, outsider, person, db: () => pool });
+async function orderShop() {
+  const id = await request(owner, "select public.onboard_business($1,$2) value", [
+    randomUUID(), { name: "Repair shop", address: "Market", owner_name: "Test Owner",
+      contact: "9999999999", category: "Appliance Repair" },
+  ]);
+  return { id };
+}
+orderTests({ request, shop: orderShop, owner, guest, outsider, person, db: () => pool });
 notificationTests({
+  orderShop,
   request,
   shop,
   owner,
@@ -201,6 +209,7 @@ notificationTests({
   db: () => pool,
 });
 platformTests({
+  orderShop,
   request,
   shop,
   owner,

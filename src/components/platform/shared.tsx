@@ -1,10 +1,11 @@
 "use client";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import { z } from "zod";
 import { useResource } from "../live/use-queue";
 import { PhoneAccess, useQueueSession } from "../live/session";
 import { liveConfigured } from "@/lib/supabase/client";
-import { platform, type PlatformArgs } from "@/lib/platform";
+import { useRouter } from "next/navigation";
+import { platform, workspaces, type PlatformArgs } from "@/lib/platform";
 export function usePlatformRead<
   K extends keyof PlatformArgs,
   S extends z.ZodType,
@@ -70,3 +71,26 @@ export const fields = (form: HTMLFormElement) =>
       String(value).trim(),
     ]),
   );
+
+export function RestoreOwnerHome() {
+  const { user, ready } = useQueueSession();
+  return ready && user?.email_confirmed_at && !user.is_anonymous
+    ? <OwnerHomeRedirect key={user.id} />
+    : null;
+}
+function OwnerHomeRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    let active = true;
+    platform("tenant_workspaces", {}).then(
+      (data) => {
+        if (active && workspaces.parse(data).some((business) => business.role === "owner"))
+          router.replace("/owner/");
+      },
+    ).catch(() => {
+      // Leave the public home available. For business can retry the workspace lookup.
+    });
+    return () => { active = false; };
+  }, [router]);
+  return null;
+}

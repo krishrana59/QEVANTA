@@ -6,6 +6,7 @@ export function platformTests({
   db,
   request,
   shop,
+  orderShop,
   owner,
   guest,
   person,
@@ -144,7 +145,7 @@ export function platformTests({
     );
   });
   test("repair order entitlement, staff reports, confirmed notification metrics and per-shop isolation", async () => {
-    const s = await shop(),
+    const s = await orderShop(),
       analyst = await person(),
       operator = await person();
     const phone =
@@ -267,6 +268,83 @@ export function platformTests({
       call(operator, "business_analytics($1,7)", [s.id]),
       /access/,
     );
+  });
+  test("module eligibility protects new orders while legacy orders remain accessible", async () => {
+    const salon = await shop();
+    const boutique = await call(owner, "onboard_business($1,$2)", [randomUUID(), enrollment]);
+    const details = { name: "Client", phone: "+919876543210", description: "Alteration",
+      date: "2031-05-01", estimate: 10000, advance: 0 };
+    const create = (actor, id) => call(actor, "create_service_order($1,$2,$3)", [id, randomUUID(), details]);
+    assert.ok(await create(owner, boutique));
+    await assert.rejects(create(guest, boutique), /access/);
+    await assert.rejects(create(owner, salon.id), /Order module/);
+    await assert.rejects(call(owner, "upi_dashboard($1)", [salon.id]), /Order module/);
+    await assert.rejects(call(owner, "save_queue_service($1,null,'Cut',10,100,true)", [boutique]), /Queue module/);
+    // Model an existing shop that already took orders before becoming queue-only.
+    await db().query("update public.businesses set category='Appliance repair' where id=$1", [salon.id]);
+    const historical = await create(owner, salon.id);
+    await db().query("update public.businesses set category='Salons' where id=$1", [salon.id]);
+    const workspaces = await call(owner, "order_workspaces()");
+    assert.equal(workspaces.find(w => w.business_id === salon.id).can_create, false);
+    assert.equal(workspaces.find(w => w.business_id === boutique).can_create, true);
+    assert.equal((await call(owner, "service_order_detail($1,$2)", [salon.id,historical])).id, historical);
+    await assert.rejects(create(owner, salon.id), /Order module/);
+    await assert.rejects(call(owner, "configure_order_business($1,'Appliance Repair','x','y','UTC')", [salon.id]), /Order module/);
+    await assert.rejects(call(owner, "service_order_detail($1,$2)", [boutique,historical]), /unavailable/);
+    await assert.rejects(call(owner, "change_service_order($1,$2,$3,1,'next','{}')", [boutique,historical,randomUUID()]), /unavailable/);
+    assert.ok(await join(salon, guest));
+  });
+  test("suspension revokes private RPC and table reads while preserving customer access and membership", async () => {
+    const s = await shop(), admin = await person(), customer = await person();
+    await plan(s.id,"business");
+    const operator = await person();
+    assert.ok(await call(operator,"accept_staff($1)",[await invite(s.id,operator,"operator")]));
+    const ticket = await join(s, customer);
+    const hidden = await call(owner, "save_queue_service($1,null,'Hidden',10,100,false)", [s.id]);
+    const adminDb = db();
+    await adminDb.query("insert into queue_private.platform_admins values($1)", [admin]);
+    const suspend = value => call(admin, "set_suspension($1,$2,'Security test')", [s.id,value]);
+    const direct = (actor, table, filter, id) => request(actor,
+      "select exists(select 1 from public." + table + " where " + filter + "=$1) value", [id]);
+    const tableReads = actor => Promise.all([
+      direct(actor,"queue_tokens","id",ticket), direct(actor,"queue_events","business_id",s.id),
+      direct(actor,"services","id",hidden), direct(actor,"business_owners","business_id",s.id),
+    ]);
+    assert.deepEqual(await tableReads(owner), [true,true,true,true]);
+    assert.deepEqual(await tableReads(guest), [false,false,false,false]);
+    await suspend(true);
+    assert.deepEqual(await tableReads(owner), [false,false,false,false]);
+    assert.equal((await call(owner, "tenant_workspaces()")).find(w => w.id === s.id).suspended, true);
+    await assert.rejects(call(owner, "tenant_summary($1)", [s.id]), /access/);
+    await assert.rejects(call(owner, "notification_dashboard($1,true)", [s.id]), /access/);
+    await assert.rejects(serve(s,"next",ticket), /access/);
+    for (const actor of [owner, operator, null]) {
+      const snap = await call(actor, "queue_snapshot($1)", [s.id]);
+      assert.equal(snap.owner,false);
+      assert.deepEqual(snap.tokens,[]);
+      assert.deepEqual(snap.history,[]);
+      assert.equal(snap.services.some(row => row.id === hidden),false);
+      assert.ok(snap.workload.length);
+    }
+    assert.equal((await call(customer,"queue_snapshot($1)",[s.id])).tokens[0].id,ticket);
+    await suspend(false);
+    assert.deepEqual(await tableReads(owner), [true,true,true,true]);
+    assert.equal((await call(operator,"queue_snapshot($1)",[s.id])).owner,true);
+    assert.equal((await call(owner,"queue_snapshot($1)",[s.id])).owner,true);
+    assert.equal((await call(owner,"tenant_summary($1)",[s.id])).role,"owner");
+
+    const boutique = await call(owner,"onboard_business($1,$2)",[randomUUID(), enrollment]);
+    const phone = (await adminDb.query("select phone from auth.users where id=$1",[customer])).rows[0].phone;
+    const fields = { name:"Client", phone:"+"+phone, description:"Dress", date:"2031-05-01", estimate:100, advance:0 };
+    const create = () => call(owner,"create_service_order($1,$2,$3)",[boutique,randomUUID(),fields]);
+    const order = await create();
+    await call(admin,"set_suspension($1,true,'Maintenance')",[boutique]);
+    assert.equal((await call(owner,"order_workspaces()")).some(w => w.business_id === boutique),false);
+    await assert.rejects(create(),/access/);
+    await assert.rejects(call(owner,"service_order_detail($1,$2)",[boutique,order]),/access/);
+    assert.equal((await call(customer,"service_order_detail(null,$1)",[order])).id,order);
+    await call(admin,"set_suspension($1,false,'Restored')",[boutique]);
+    assert.ok(await create());
   });
   test("private administrator allowlist, suspension, health, audit and reactivation", async () => {
     const s = await shop(),

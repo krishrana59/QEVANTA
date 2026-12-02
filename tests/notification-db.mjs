@@ -6,6 +6,7 @@ export function notificationTests({
   request,
   db,
   shop,
+  orderShop,
   owner,
   person,
   join,
@@ -515,7 +516,7 @@ export function notificationTests({
     assert.equal((await rows(shopId)).length,6);
   });
   test("order events require consent and actual status changes; signed STOP replays are harmless", async () => {
-    const s = await shop(),
+    const s = await orderShop(),
       u = await person();
     await configure(s.id);
     await consent(u, s.id);

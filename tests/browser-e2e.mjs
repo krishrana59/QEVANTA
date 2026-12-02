@@ -649,6 +649,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) {
   await ownerPage.goto(base + "/owner/register/");
+  await ownerPage.waitForURL(base + "/owner/");
+  await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+  await ownerPage.getByRole("link", { name: "Register another business" }).click();
   for (const [label, value] of Object.entries({
     "Business name": "Elm Salon",
     "Owner name": "Mira",
@@ -690,7 +693,20 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
     ).violations.map((v) => v.id),
   );
   assert.deepEqual(violations, []);
-  await ownerPage.getByRole("link", { name: "Queue controls" }).click();
+  assert.equal(await ownerPage.getByText(/^Staff/).count(), 0);
+  const switcher = ownerPage.getByLabel("Business workspace", { exact: true });
+  const salon = await switcher.inputValue();
+  const boutique = await switcher.locator("option", { hasText: "Willow Studio" }).getAttribute("value");
+  await switcher.selectOption(boutique);
+  await ownerPage.getByRole("button", { name: "New order", exact: true }).waitFor();
+  await ownerPage.reload();
+  await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+  await ownerPage.goto(base + "/owner/orders/?business=" + crypto.randomUUID());
+  await ownerPage.getByRole("alert").filter({ hasText: "do not have access" }).waitFor();
+  assert.equal(await ownerPage.getByRole("button", { name: "New order", exact: true }).count(), 0);
+  await ownerPage.goto(base);
+  await ownerPage.waitForURL(base + "/owner/");
+  await ownerPage.getByLabel("Business workspace", { exact: true }).selectOption(salon);
   await ownerPage
     .getByRole("button", { name: "Open queue", exact: true })
     .click();

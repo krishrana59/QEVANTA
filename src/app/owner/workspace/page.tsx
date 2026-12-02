@@ -9,7 +9,7 @@ export default function Page() {
         </p>
       }
     >
-      <Workspace />
+      <Workspace view="overview" />
     </Suspense>
   );
 }

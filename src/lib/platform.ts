@@ -89,7 +89,7 @@ export const profile = z.object({
   services: z.array(z.object({ name: z.string(), minutes: z.number() })),
 });
 export const workspaces = z.array(
-  z.object({ id: z.uuid(), name: z.string(), role }),
+  z.object({ id: z.uuid(), name: z.string(), role, suspended: z.boolean().optional() }),
 );
 export const summary = z.object({
   role,
