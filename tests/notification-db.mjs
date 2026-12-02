@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { dispatch } from "../worker/providers.ts";
 import { randomUUID } from "node:crypto";
 export function notificationTests({
   request,
@@ -255,6 +256,151 @@ export function notificationTests({
       assert.equal(row.status, attempt === 6 ? "dead_letter" : "retry");
     }
     assert.ok(!(await claimAll()).some((x) => x.job === id));
+  });
+  test("verified contacts without a WhatsApp preference can receive only consented boutique orders", async () => {
+    const customer = await person();
+    const phone = "+" + (await db().query("select phone from auth.users where id=$1",[customer])).rows[0].phone;
+    const register = async name => {
+      const id = await request(owner,"select public.onboard_business($1,$2) value",[randomUUID(),{
+        owner_name:"Owner",name,address:"Market",category:"Boutique & Tailoring",contact:"9876543210",
+      }]);
+      await configure(id);
+      // Pre-existing verified contact with no WhatsApp decision (e.g. retired channels).
+      await db().query(`insert into queue_private.notify_contacts(business_id,fingerprint,customer_id,phone)
+        values($1,queue_private.phone_fingerprint(substr($2,2)),$3,$2)`,[id,phone,customer]);
+      return id;
+    };
+    const a = await register("Boutique A"), b = await register("Boutique B");
+    const create = (id, grant=true) => request(owner,"select public.create_service_order($1,$2,$3) value",[
+      id,randomUUID(),{name:"Customer",phone,category:"Boutique & Tailoring",description:"Alteration",
+        date:"2031-05-01",estimate:0,advance:0,...(grant ? {whatsapp_consent_source:"In person"} : {})},
+    ]);
+    await create(a,false);
+    assert.equal((await rows(a)).length,0);
+    const legacy = await register("Boutique with recorded opt-out");
+    await db().query(`insert into queue_private.notify_consent_history
+      (business_id,fingerprint,customer_id,channel,enabled,evidence)
+      select business_id,fingerprint,customer_id,'whatsapp',false,'otp / customer preferences / transactional queue and order updates v1'
+      from queue_private.notify_contacts where business_id=$1 and customer_id=$2`,[legacy,customer]);
+    await create(legacy);
+    assert.equal((await rows(legacy)).length,0);
+    const order = await create(a);
+    const queued = await rows(a);
+    assert.equal(queued.length,1,"order-specific consent must enqueue for an existing verified contact");
+    assert.equal(queued[0].order_id,order);
+    const [lease] = await claimAll();
+    const payload = await prepare(lease);
+    assert.equal(payload.phone,phone);
+    assert.equal(payload.template,"boutique.order_created");
+    await finish(lease,"sandbox");
+    const preferences = await request(customer,"select public.notification_dashboard($1,false) value",[a]);
+    assert.deepEqual(preferences.consent,[]);
+    await create(a,false);
+    assert.equal((await rows(a)).length,1);
+    const pending = await create(a);
+    const [beforeOptOut] = await claimAll();
+    await consent(customer,a,[]); // explicitly save unchecked, even though it was already off
+    assert.equal(await prepare(beforeOptOut),null);
+    assert.equal((await rows(a)).find(r=>r.order_id===pending).status,"suppressed");
+    await create(a);
+    assert.equal((await rows(a)).length,2);
+    await create(b);
+    const [otherShop] = await claimAll();
+    assert.equal((await prepare(otherShop)).phone,phone);
+    await finish(otherShop,"sandbox");
+    // An account whose number changes after enqueue must still fail the preparation check.
+    const stale = await create(b);
+    const [staleLease] = await claimAll();
+    await db().query("update auth.users set phone_confirmed_at=null where id=$1",[customer]);
+    assert.equal(await prepare(staleLease),null);
+    assert.equal((await rows(b)).find(r=>r.order_id===stale).status,"suppressed");
+    await db().query("update auth.users set phone_confirmed_at=now() where id=$1",[customer]);
+    await db().query("select public.notification_stop($1,'whatsapp',$2)",[randomUUID(),phone.slice(1)]);
+    await create(b);
+    assert.equal((await rows(b)).length,2);
+  });
+  test("walk-in boutique orders use order-scoped owner consent, all five templates and durable STOP", async () => {
+    const register = name => request(owner,"select public.onboard_business($1,$2) value",[randomUUID(),{
+      owner_name:"Owner",name,address:"Market",category:"Boutique & Tailoring",contact:"9876543210",
+    }]);
+    const shopId = await register("Walk-in Boutique"), otherShop = await register("Other Boutique");
+    await configure(shopId);
+    await configure(otherShop);
+    const phone = "+919876540021";
+    const details = {name:"Walk-in",phone,category:"Boutique & Tailoring",description:"Suit",date:"2031-05-01",estimate:0,advance:0};
+    const data = {...details,whatsapp_consent_source:"In person",whatsapp_consented_at:"2026-01-15T09:00:00+05:30"};
+    const create = (shop,fields,actor=owner,key=randomUUID()) =>
+      request(actor,"select public.create_service_order($1,$2,$3) value",[shop,key,fields]);
+    await request(owner,"select public.change_test_plan($1,'business')",[shopId]);
+    const operator = await person();
+    await db().query("insert into queue_private.staff values($1,$2,'operator')",[shopId,operator]);
+    await assert.rejects(create(shopId,data,operator),/access|role/i);
+    await assert.rejects(create(otherShop,data,operator),/access|role/i);
+    await assert.rejects(create(shopId,{...data,whatsapp_consent_source:"assumed"}),/check constraint/);
+    await assert.rejects(create(shopId,{...data,whatsapp_consented_at:"infinity"}),/check constraint/);
+    const key = randomUUID(), order = await create(shopId,data,owner,key);
+    assert.equal(await create(shopId,data,owner,key),order);
+    const audit = await db().query("select source,consented_at,recorded_at,recorded_by from queue_private.order_whatsapp_consent where order_id=$1",[order]);
+    assert.equal(audit.rowCount,1);
+    assert.equal(audit.rows[0].recorded_by,owner);
+    assert.equal(audit.rows[0].source,"In person");
+    assert.ok(audit.rows[0].recorded_at instanceof Date);
+    assert.equal(audit.rows[0].consented_at.toISOString(),"2026-01-15T03:30:00.000Z");
+    await assert.rejects(request(null,"select public.service_order_detail(null,$1)",[order]),/permission/);
+    await assert.rejects(request(operator,"select public.service_order_detail(null,$1)",[order]),/unavailable/i);
+    await create(shopId,details);
+    await create(otherShop,details);
+    assert.equal((await rows(otherShop)).length,0);
+    let revision=1;
+    const change = (action,extra={}) => request(owner,"select public.change_service_order($1,$2,$3,$4,$5,$6)",
+      [shopId,order,randomUUID(),revision++,action,extra]);
+    const deliver = async name => {
+      const leases=await claimAll();
+      assert.equal(leases.length,1);
+      const job=await prepare(leases[0]);
+      assert.equal(job.template,"boutique."+name);
+      assert.equal(job.phone,phone);
+      const result=await dispatch(job,{NOTIFICATION_MODE:"sandbox"},async()=>assert.fail("Unexpected network call"));
+      assert.equal(result.outcome,"sandbox");
+      await finish(leases[0],result.outcome);
+    };
+    await deliver("order_created");
+    await change("next");
+    await change("next");
+    await deliver("stitching_started");
+    await change("promise",{date:"2031-05-02"});
+    await deliver("order_delayed");
+    await change("ready");
+    await deliver("order_ready");
+    await change("next");
+    await deliver("order_collected");
+    const detailSql = "select public.service_order_detail($1,$2) value";
+    assert.equal((await request(owner,detailSql,[shopId,order])).owner_whatsapp_consent.source,"In person");
+    assert.equal((await request(operator,detailSql,[shopId,order])).owner_whatsapp_consent,null);
+    // An explicit web opt-out also overrides an owner grant and future owner-created orders.
+    const webUser=await person();
+    const webPhone="+"+(await db().query("select phone from auth.users where id=$1",[webUser])).rows[0].phone;
+    const webOrder=await create(shopId,{...data,phone:webPhone});
+    assert.equal((await request(webUser,detailSql,[null,webOrder])).owner_whatsapp_consent,null);
+    await consent(webUser,shopId,[]);
+    assert.equal((await rows(shopId)).find(r=>r.order_id===webOrder).status,"suppressed");
+    const muted=await create(shopId,{...data,phone:webPhone});
+    assert.ok(!(await rows(shopId)).some(r=>r.order_id===muted));
+    const beforeStop=await create(shopId,data);
+    const [lease]=await claimAll();
+    const stop=()=>db().query("select public.notification_stop($1,'whatsapp',$2)",["stop-walkin",phone.slice(1)]);
+    await stop(); await stop();
+    assert.equal(await prepare(lease),null);
+    assert.equal((await rows(shopId)).find(r=>r.order_id===beforeStop).status,"suppressed");
+    await create(otherShop,data);
+    assert.equal((await rows(otherShop)).length,0);
+    assert.equal((await db().query("select customer_id,cardinality(channels) as n from queue_private.notify_contacts where phone=$1",[phone])).rows.every(c=>c.customer_id===null && c.n===0),true);
+    await db().query("select public.notification_stop($1,'whatsapp',$2)",["before-first-order","919876540023"]);
+    await create(otherShop,{...data,phone:"+919876540023"});
+    assert.equal((await rows(otherShop)).length,0);
+    await configure(otherShop,[]);
+    await create(otherShop,{...data,phone:"+919876540022"});
+    assert.equal((await rows(otherShop)).length,0);
   });
   test("consented boutique orders use the five template events and consecutive promise dates", async () => {
     const u = await person();

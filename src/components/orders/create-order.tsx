@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { command } from "@/lib/supabase/client";
 import {
+  consentSources,
   orderCategories,
   toPaise,
   currency,
@@ -45,6 +46,7 @@ export function CreateOrderForm({
   const [items, setItems] = useState<
     { id: string; label: string; detail: string }[]
   >([]);
+  const [consentSource, setConsentSource] = useState("");
   let balance: string = "—";
   try {
     const value = toPaise(estimate) - toPaise(advance);
@@ -58,7 +60,10 @@ export function CreateOrderForm({
     const field = (k: string) => String(f.get(k) ?? "").trim();
     let payload: CreateOrder;
     try {
+      const source = consentSources.find(value => value === field("whatsapp_consent_source"));
       payload = {
+        ...(source ? { whatsapp_consent_source: source } : {}),
+        ...(source && field("consented_at") ? { whatsapp_consented_at: new Date(field("consented_at")).toISOString() } : {}),
         name: field("name"),
         phone: field("phone"),
         category,
@@ -110,6 +115,7 @@ export function CreateOrderForm({
           <input
             type="tel"
             name="phone"
+            onChange={() => setConsentSource("")}
             autoComplete="off"
             placeholder="+919876543210"
             pattern={"\\+[1-9][0-9]{6,14}"}
@@ -118,6 +124,22 @@ export function CreateOrderForm({
         </label>
       </div>
       <OrderCategorySelect value={category} onChange={setCategory} />
+      {workspace.manager && workspace.category === "Boutique & Tailoring" && category === "Boutique & Tailoring" && (
+        <fieldset>
+          <label>
+            WhatsApp consent for this order
+            <select name="whatsapp_consent_source" value={consentSource} onChange={e => setConsentSource(e.target.value)}>
+              <option value="">No consent recorded</option>
+              {consentSources.map(source => <option key={source}>{source}</option>)}
+            </select>
+          </label>
+          <small>Select a source only if the customer explicitly agreed to WhatsApp updates for this order at the number above.</small>
+          {consentSource && <label>Time of consent (optional, your local time)
+            <input type="datetime-local" name="consented_at" />
+            <small>Leave blank if consent was given now.</small>
+          </label>}
+        </fieldset>
+      )}
       <label>
         Service description
         <textarea name="description" required maxLength={2000} rows={3} />

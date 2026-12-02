@@ -14,7 +14,7 @@ const postgrest = process.env.POSTGREST_BIN || "postgrest";
 execFileSync(postgrest, ["--version"], { stdio: "ignore", windowsHide: true });
 execFileSync("python", ["--version"], { stdio: "ignore", windowsHide: true });
 async function localContext(browser, options) {
-  const context = await browser.newContext(options);
+  const context = await browser.newContext({ reducedMotion: "reduce", ...options });
   await context.route("**/*", (route) =>
     new URL(route.request().url()).hostname === "127.0.0.1"
       ? route.continue()
@@ -585,6 +585,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       ).rows[0].n,
       1,
     );
+    await o.getByRole("button", {name:"New order",exact:true}).click();
+    const source = o.getByLabel(/WhatsApp consent for this order/);
+    assert.equal(await source.inputValue(),"");
+    await o.getByLabel("Customer name").fill("Walk-in customer");
+    await o.getByLabel("Customer phone with country code").fill("+919876543299");
+    await source.selectOption("Phone call");
+    await o.getByLabel("Service description").fill("Alter a sleeve");
+    await o.getByLabel("Delivery date").fill("2031-04-10");
+    await o.getByLabel("Estimated price").fill("200");
+    await o.getByRole("button",{name:"Create order",exact:true}).click();
+    await o.getByText("Order created.",{exact:true}).waitFor();
+    await tick();
+    await o.getByText("WhatsApp consent at order creation").waitFor();
+    const offline = await pg.query(
+      "select g.source,d.status,c.customer_id from queue_private.order_whatsapp_consent g join queue_private.notify_deliveries d using(order_id,business_id) join queue_private.notify_contacts c using(business_id,fingerprint) where c.phone=$1",
+      ["+919876543299"]);
+    assert.deepEqual(offline.rows,[{source:"Phone call",status:"sandbox",customer_id:null}]);
     const legacyCustomer = await localContext(browser, {});
     await legacyCustomer.addInitScript(s => localStorage.setItem("sb-127-auth-token",JSON.stringify(s)), customerSession);
     await checkWorkspace(o, await legacyCustomer.newPage(), base, tick, pg, customer);

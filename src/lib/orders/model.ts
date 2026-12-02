@@ -56,6 +56,7 @@ export const ordersSchema = z.object({
 });
 export type OrderSummary = z.infer<typeof summary>;
 export const detailSchema = summary.extend({
+  owner_whatsapp_consent: z.object({ source: z.string(), at: z.string() }).nullish(),
   phone: z.string().nullable(),
   contact: z.string(),
   pickup: z.string(),
@@ -88,7 +89,10 @@ export type OrderFilters = {
   due_date: string | null;
   page: number;
 };
+export const consentSources = ["In person", "Phone call", "Written message"] as const;
 export type CreateOrder = {
+  whatsapp_consented_at?: string;
+  whatsapp_consent_source?: (typeof consentSources)[number];
   name: string;
   phone: string;
   category: OrderCategory;

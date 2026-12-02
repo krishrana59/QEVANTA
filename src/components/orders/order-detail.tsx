@@ -141,6 +141,10 @@ function Details({
               <dd>{v}</dd>
             </div>
           ))}
+          {d.owner_whatsapp_consent && <div>
+            <dt>WhatsApp consent at order creation</dt>
+            <dd>{d.owner_whatsapp_consent.source} · {timestamp(d.owner_whatsapp_consent.at, d.timezone)}</dd>
+          </div>}
         </dl>
         {d.items.map((i, n) => (
           <p key={n}>
