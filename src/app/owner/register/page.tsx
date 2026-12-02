@@ -20,7 +20,6 @@ export default function Page() {
         <WorkspaceMode live={<Registration />} demo={<Registration demo />} />
         <footer className="registration-footer">
           <span>Qevanta · Less waiting. More business.</span>
-          <Link href="/owner/">Owner dashboard</Link>
         </footer>
       </div>
     </div>
