@@ -2,16 +2,17 @@
 import Link from "next/link";
 import { useState } from "react";
 import { liveConfigured } from "@/lib/supabase/client";
-import type { OrderWorkspace } from "@/lib/orders/model";
 import { orderWorkspaces } from "@/lib/orders/api";
 import { PhoneAccess, useQueueSession } from "../live/session";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
 import { CustomerContact } from "../customer-contact";
-import { PaymentSettings } from "./payments";
+import { useRouter, useSearchParams } from "next/navigation";
 import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
+import { NewOrderLink } from "../platform/dashboard-overview";
+import { dashboardUrl } from "../platform/dashboard-modules";
 import { OrderSettings } from "./settings";
 export function OrderDashboard() {
   const { user, ready } = useQueueSession();
@@ -44,82 +45,29 @@ export function OrderDashboard() {
     </div>
   );
 }
-export function OwnerOrders({ shop }: { shop: string }) {
+export function OwnerOrders({ shop, view }: { shop: string; view: "orders" | "new" | "settings" }) {
   const r = useResource("order-workspaces", null, orderWorkspaces, false);
+  const router = useRouter();
+  const order = useSearchParams().get("order");
+  const [created, setCreated] = useState<string | null>(null);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
-  if (!r.data) return <p role="status">Loading order workspace?</p>;
-  const workspace = r.data.find((w) => w.business_id === shop);
-  if (!workspace) return <p role="alert">Order management is unavailable for this business.</p>;
-  return <ShopOrders key={shop} workspace={workspace} refresh={r.refresh} />;
-}
-function ShopOrders({
-  workspace,
-  refresh,
-}: {
-  workspace: OrderWorkspace;
-  refresh: () => void;
-}) {
-  const [view, setView] = useState("list"),
-    [created, setCreated] = useState<string | null>(null);
-  return (
-    <>
-      <nav className="tabs wide order-tabs" aria-label="Order management">
-        {[
-          ["list", "Orders"],
-          ["create", "New order"],
-          ["settings", "Settings & workflow"],
-          ["notifications", "Notifications"],
-          ["payments", "Payment Settings"],
-        ]
-          .filter(
-            ([key]) =>
-              (workspace.manager !== false || ["list", "create"].includes(key)) &&
-              (workspace.can_create || !["create", "settings"].includes(key)),
-          )
-          .map(([key, label]) => (
-            <button
-              key={key}
-              aria-pressed={view === key}
-              className={view === key ? "active" : ""}
-              onClick={() => {
-                setCreated(null);
-                setView(key);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-      </nav>
-      {view === "payments" ? (
-        <PaymentSettings shop={workspace.business_id} />
-      ) : view === "notifications" ? (
-        <Notifications shop={workspace.business_id} owner />
-      ) : view === "create" && workspace.can_create ? (
-        <CreateOrderForm
-          workspace={workspace}
-          onCreated={(id) => {
-            setCreated(id);
-            setView("list");
-          }}
-        />
-      ) : view === "settings" && workspace.can_create ? (
-        <OrderSettings workspace={workspace} refresh={refresh} />
-      ) : (
-        <>
-          {created && (
-            <p className="confirmation" role="status">
-              Order created.
-            </p>
-          )}
-          <OrderList
-            key={created ?? "list"}
-            shop={workspace.business_id}
-            initialOrder={created}
-            boutiqueOwner={workspace.manager === true && workspace.category === "Boutique & Tailoring"}
-            ownerPayments={workspace.manager !== false}
-          />
-        </>
-      )}
-    </>
-  );
+  if (!r.data) return <p role="status">Loading order workspace...</p>;
+  const workspace = r.data.find(w => w.business_id === shop);
+  if (!workspace || (view !== "orders" && !workspace.can_create))
+    return <p role="alert">Order management is unavailable for this business.</p>;
+  if (view === "settings") return workspace.manager
+    ? <OrderSettings workspace={workspace} refresh={r.refresh} />
+    : <p role="alert">Owner access required.</p>;
+  if (view === "new") return <CreateOrderForm workspace={workspace} onCreated={(id) => {
+    setCreated(id);
+    router.replace(dashboardUrl(shop, "orders") + "&order=" + id);
+  }} />;
+  return <>
+    {!order && workspace.can_create && <div className="business-action"><NewOrderLink shop={shop} /></div>}
+    {created && created === order && <p className="confirmation" role="status">Order created.</p>}
+    <OrderList key={order ?? shop} shop={shop} initialOrder={order}
+      onBackToOrders={order ? () => router.replace(dashboardUrl(shop, "orders")) : undefined}
+      boutiqueOwner={workspace.manager === true && workspace.category === "Boutique & Tailoring"}
+      ownerPayments={workspace.manager !== false} />
+  </>;
 }

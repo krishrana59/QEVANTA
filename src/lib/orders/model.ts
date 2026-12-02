@@ -90,6 +90,13 @@ export type OrderFilters = {
   due_date: string | null;
   page: number;
 };
+export const initialOrderFilters: OrderFilters = {
+  search_text: "",
+  bucket: "all",
+  stage_name: "",
+  due_date: null,
+  page: 0,
+};
 export const consentSources = ["In person", "Phone call", "Written message"] as const;
 export type CreateOrder = {
   whatsapp_consented_at?: string;

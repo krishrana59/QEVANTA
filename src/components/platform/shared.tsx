@@ -21,9 +21,11 @@ export function usePlatformRead<
 export function Access({
   children,
   emailLogin = false,
+  accountInHeader = false,
 }: {
   children: ReactNode;
   emailLogin?: boolean;
+  accountInHeader?: boolean;
 }) {
   const { user, ready } = useQueueSession();
   if (!liveConfigured)
@@ -35,7 +37,7 @@ export function Access({
     );
   return (
     <>
-      <PhoneAccess emailLogin={emailLogin} />
+      {(!accountInHeader || !user || user.is_anonymous) && <PhoneAccess emailLogin={emailLogin} />}
       {!ready ? (
         <p role="status">Restoring session…</p>
       ) : user && (!emailLogin || !user.is_anonymous) ? (
@@ -81,6 +83,7 @@ export function RestoreOwnerHome() {
 function OwnerHomeRedirect() {
   const router = useRouter();
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("site") === "customer") return;
     let active = true;
     platform("tenant_workspaces", {}).then(
       (data) => {

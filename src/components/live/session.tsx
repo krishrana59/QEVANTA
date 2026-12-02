@@ -10,6 +10,7 @@ import {
 import type { User } from "@supabase/supabase-js";
 import { liveConfigured, supabase } from "@/lib/supabase/client";
 import { OtpChallenge } from "./otp-challenge";
+import { RegistrationStep } from "../registration-step";
 const Session = createContext<{ user: User | null; ready: boolean }>({
   user: null,
   ready: false,
@@ -28,7 +29,11 @@ export function QueueSession({ children }: { children: ReactNode }) {
   return <Session.Provider value={session}>{children}</Session.Provider>;
 }
 export const useQueueSession = () => useContext(Session);
-export function PhoneAccess({ emailLogin = false, customer = false }: { emailLogin?: boolean; customer?: boolean }) {
+export function PhoneAccess({ emailLogin = false, customer = false, registration = false }: {
+  emailLogin?: boolean;
+  customer?: boolean;
+  registration?: boolean;
+}) {
   const { user, ready } = useQueueSession();
   const linking = !customer && emailLogin && !!user?.is_anonymous;
   const signedIn = user && !linking && !(customer && user.is_anonymous);
@@ -122,6 +127,66 @@ export function PhoneAccess({ emailLogin = false, customer = false }: { emailLog
     }
   }
   if (!ready) return <p role="status">Restoring your session…</p>;
+  const challengeWidget = sitekey && (
+    <OtpChallenge sitekey={sitekey} key={challenge} onToken={setCaptchaToken} />
+  );
+  const captchaPending = !!sitekey && !captchaToken;
+  function changeEmail() {
+    setCode("");
+    setSent(false);
+    setError("");
+  }
+
+  if (registration && !signedIn) {
+    return (
+      <form className="registration-verification" onSubmit={submit}>
+        <RegistrationStep step={sent ? 2 : 1} />
+        {sent ? (
+          <>
+            <h2>Enter your code</h2>
+            <p className="registration-instructions">
+              We sent it to <strong>{email.trim()}</strong>.
+            </p>
+            <label className="sr-only" htmlFor="registration-code">Email code for {email.trim()}</label>
+            <div className="registration-code">
+              <input id="registration-code" required autoFocus inputMode="numeric"
+                autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+                value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} />
+              <div className="registration-code-boxes" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <span key={index} data-current={index === Math.min(code.length, 5)}>{code[index]}</span>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2>{linking ? "Link your business email to keep this workspace" : "Sign in with your business email"}</h2>
+            <p className="registration-instructions">We’ll email you a code to verify your address.</p>
+            <label className="registration-email">
+              Business email
+              <input type="email" required autoComplete="email" placeholder="you@yourshop.com"
+                value={email} onChange={event => setEmail(event.target.value)} />
+            </label>
+          </>
+        )}
+        {challengeWidget}
+        <button className="registration-primary" disabled={busy || captchaPending || (sent ? code.length !== 6 : wait > 0)}>
+          {busy ? "Please wait…" : sent ? "Verify and Continue" : "Send me a code"}
+        </button>
+        {sent ? (
+          <div className="registration-code-actions">
+            <button type="button" disabled={busy} onClick={changeEmail}>Change Email</button>
+            <button type="button" disabled={busy || wait > 0 || captchaPending}
+              onClick={event => submit(event, true)}>
+              Resend Code{wait > 0 ? ` in ${wait}s` : ""}
+            </button>
+          </div>
+        ) : wait > 0 && <p className="registration-instructions" role="status">Retry email requests in {wait} seconds.</p>}
+        {error && <p className="error-message" role="alert">{error}</p>}
+      </form>
+    );
+  }
   return (
     <form className="panel form-panel phone-access" onSubmit={submit}>
       {signedIn ? (
@@ -203,13 +268,7 @@ export function PhoneAccess({ emailLogin = false, customer = false }: { emailLog
             </label>
           )}
           <div className="inline-actions">
-            {sitekey && (
-              <OtpChallenge
-                sitekey={sitekey}
-                key={challenge}
-                onToken={setCaptchaToken}
-              />
-            )}
+            {challengeWidget}
             <button
               className="button secondary"
               disabled={
@@ -255,11 +314,7 @@ export function PhoneAccess({ emailLogin = false, customer = false }: { emailLog
               <button
                 className="plain"
                 type="button"
-                onClick={() => {
-                  setCode("");
-                  setSent(false);
-                  setError("");
-                }}
+                onClick={changeEmail}
               >
                 {emailLogin
                   ? "Change Email"

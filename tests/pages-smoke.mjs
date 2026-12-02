@@ -12,7 +12,11 @@ const stub = createServer(async (req, res) => {
 });
 await new Promise(resolve => stub.listen(48946, "127.0.0.1", resolve));
 try {
-  for (const path of ["/", "/owner/register/", "/queue/", "/orders/", "/shop/", "/manifest.webmanifest", "/sw.js"]) {
+  for (const path of [
+    "/", "/owner/", "/owner/register/", "/owner/workspace/",
+    "/owner/orders/?business=fixture", "/queue/", "/orders/", "/shop/",
+    "/manifest.webmanifest", "/sw.js",
+  ]) {
     const page = await fetch(base + path);
     assert.equal(page.status, 200, path);
     assert.equal(page.headers.get("x-content-type-options"), "nosniff");

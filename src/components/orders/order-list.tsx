@@ -3,8 +3,8 @@ import { useCallback, useState, type FormEvent } from "react";
 import { orderList } from "@/lib/orders/api";
 import {
   promiseLabel,
+  initialOrderFilters,
   currency,
-  type OrderFilters,
   type OrderBucket,
 } from "@/lib/orders/model";
 import { useResource } from "../live/use-queue";
@@ -12,25 +12,20 @@ import { LoadProblem } from "../live/queue-ui";
 import { EmptyState } from "../ui";
 import { OrderPayment } from "./payments";
 import { OrderDetailPanel } from "./order-detail";
-const initial: OrderFilters = {
-  search_text: "",
-  bucket: "all",
-  stage_name: "",
-  due_date: null,
-  page: 0,
-};
 export function OrderList({
   shop,
   initialOrder = null,
+  onBackToOrders,
   ownerPayments = false,
   boutiqueOwner = false,
 }: {
   shop: string | null;
   initialOrder?: string | null;
+  onBackToOrders?: () => void;
   ownerPayments?: boolean;
   boutiqueOwner?: boolean;
 }) {
-  const [filters, setFilters] = useState(initial);
+  const [filters, setFilters] = useState(initialOrderFilters);
   const [selected, setSelected] = useState(initialOrder);
   const [statuses, setStatuses] = useState<string[]>([]);
   const load = useCallback(() => orderList(shop, filters), [shop, filters]);
@@ -55,7 +50,7 @@ export function OrderList({
   if (selected)
     return (
       <div className="stack">
-        <button className="button secondary" onClick={() => setSelected(null)}>
+        <button className="button secondary" onClick={() => onBackToOrders ? onBackToOrders() : setSelected(null)}>
           Back to orders
         </button>
         <OrderDetailPanel

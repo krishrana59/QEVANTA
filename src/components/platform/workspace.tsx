@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { z } from "zod";
 import {
@@ -11,27 +11,34 @@ import {
   analytics,
   workspaces,
   shopUrl,
-  workspaceUrl,
 } from "@/lib/platform";
 import { Access, fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { PrintableQr } from "../business-qr";
 import { ProfileEditor } from "./profile";
 import { OwnerShop } from "../live/owner";
+import { Notifications } from "../notifications";
+import { PaymentSettings } from "../orders/payments";
 import { OwnerOrders } from "../orders/dashboard";
+import { useQueueSession } from "../live/session";
+import { OwnerToolbar } from "./owner-toolbar";
+import { BusinessDashboardLayout } from "./business-dashboard-layout";
+import { dashboardModules, dashboardUrl } from "./dashboard-modules";
+import { OrderOverview, QueueOverview } from "./dashboard-overview";
 
 type Summary = z.infer<typeof summary>;
 type WorkspaceView = "overview" | "orders" | "queue";
 
 export function Workspace({ view }: { view?: WorkspaceView }) {
   const invitation = useSearchParams().get("invite");
+  const { user } = useQueueSession();
   return (
-    <div className="container page">
-      <h1>Business workspace</h1>
-      <Access emailLogin={!invitation}>
+    <>
+      {(!user || (user.is_anonymous && !invitation)) && <OwnerToolbar />}
+      <Access emailLogin={!invitation} accountInHeader>
         <Businesses view={view} />
       </Access>
-    </div>
+    </>
   );
 }
 function Businesses({ view }: { view?: WorkspaceView }) {
@@ -44,189 +51,145 @@ function Businesses({ view }: { view?: WorkspaceView }) {
     current = requested === null ? r.data?.[0] : r.data?.find(b => b.id === requested);
   const staffSettings = view === "overview" && params.get("settings") === "staff";
   const hasOwnedBusiness = r.data?.some((business) => business.role === "owner");
+  const toolbar = (
+    <OwnerToolbar>
+      {r.data?.length ? (
+        <label className="owner-switcher">
+          <span>Business workspace</span>
+          <select aria-label="Business workspace" value={current?.id ?? ""} onChange={event =>
+            router.push(dashboardUrl(event.target.value))}>
+            {!current && <option value="" disabled>Choose a business</option>}
+            {r.data.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </label>
+      ) : undefined}
+    </OwnerToolbar>
+  );
+  const register = !invitation && (
+    <Link className="text-link" href={hasOwnedBusiness
+      ? "/owner/register/?new=1" : "/owner/register/"}>
+      {hasOwnedBusiness ? "Register another business" : "Register a business"}
+    </Link>
+  );
+  if (r.data && !r.error && current && !current.suspended && !invitation) {
+    return <WorkspaceBody key={current.id} id={current.id}
+      view={params.get("view") ?? view ?? "overview"}
+      staffSettings={staffSettings} toolbar={toolbar} register={register} />;
+  }
   return (
     <>
-      {invitation && (
-        <section className="panel">
-          <h2>Staff invitation</h2>
-          <button
-            className="button primary"
-            disabled={a.busy}
-            onClick={() =>
-              a.run(
-                invitation,
-                async () => {
-                  if (
-                    !z.uuid().safeParse(invitation).success ||
-                    (await platform("accept_staff", { invitation })) !== true
-                  )
-                    throw new Error(
-                      "Invitation unavailable for this verified phone.",
-                    );
-                  r.refresh();
-                },
-                "Invitation accepted.",
-              )
-            }
-          >
-            Accept invitation
-          </button>
-          <ResultMessage {...a} />
-        </section>
-      )}
-      {r.error || !r.data ? (
-        <ReadState {...r} retry={r.refresh} />
-      ) : (
-        <>
-          {r.data.length > 0 && (
-            <label className="workspace-bar">
-              Business
-              <select
-                aria-label="Business workspace"
-                value={current?.id ?? ""}
-                onChange={(e) => router.push("/owner/?business=" + e.target.value)}
-              >
-                {!current && <option value="" disabled>Choose a business</option>}
-                {r.data.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {current?.suspended ? (
+      {toolbar}
+      <div className="container page stack">
+        {invitation && (
+          <section className="panel">
+            <h2>Staff invitation</h2>
+            <button className="button primary" disabled={a.busy}
+              onClick={() => a.run(invitation, async () => {
+                if (!z.uuid().safeParse(invitation).success ||
+                    (await platform("accept_staff", { invitation })) !== true)
+                  throw new Error("Invitation unavailable for this verified phone.");
+                r.refresh();
+              }, "Invitation accepted.")}>
+              Accept invitation
+            </button>
+            <ResultMessage {...a} />
+          </section>
+        )}
+        {r.error || !r.data ? <ReadState {...r} retry={r.refresh} /> : (
+          current?.suspended ? (
             <p role="alert">Business suspended. Contact the platform administrator.</p>
-          ) : current ? (
-            <WorkspaceBody
-              key={current.id}
-              id={current.id}
-              view={view ?? (params.get("view") === "queue" ? "queue" : undefined)}
-              staffSettings={staffSettings}
-            />
-          ) : requested !== null ? (
+          ) : !current && requested !== null ? (
             <p role="alert">You do not have access to the requested workspace.</p>
-          ) : (
-            <p>No workspaces assigned.</p>
-          )}
-          {!invitation && (
-            <Link className="text-link" href={hasOwnedBusiness
-              ? "/owner/register/?new=1" : "/owner/register/"}>
-              {hasOwnedBusiness ? "Register another business" : "Register a business"}
-            </Link>
-          )}
-        </>
-      )}
+          ) : !current ? <p>No workspaces assigned.</p> : (
+            <Link className="text-link" href={dashboardUrl(current.id)}>Open business dashboard</Link>
+          )
+        )}
+        {register}
+      </div>
     </>
   );
 }
-function WorkspaceBody({ id, view, staffSettings }: {
+
+function WorkspaceBody({ id, view, staffSettings, toolbar, register }: {
   id: string;
-  view?: WorkspaceView;
+  view: string;
   staffSettings: boolean;
+  toolbar: ReactNode;
+  register: ReactNode;
 }) {
   const r = usePlatformRead("tenant_summary", { shop: id }, summary);
-  if (r.error || !r.data) return <ReadState {...r} retry={r.refresh} />;
+  if (r.error || !r.data) return <>
+    {toolbar}<div className="container page"><ReadState {...r} retry={r.refresh} /></div>
+  </>;
   const d = r.data;
-  const canOperate = d.role !== "analyst" && !d.profile.suspended;
-  const canQueue = canOperate && (d.profile.has_queue ?? d.profile.queue);
-  const canOrder = canOperate && (!d.profile.queue || d.has_orders);
-  const currentView = view ?? (canOperate ? (d.profile.queue ? "queue" : "orders") : "overview");
+  if (d.profile.suspended) return <>
+    {toolbar}<p className="container page" role="alert">
+      Business suspended. Contact the platform administrator.
+    </p>
+  </>;
+  const { capabilities, navigation, overview, createOrders, paymentSettings } =
+    dashboardModules({
+      category: d.profile.category,
+      hasQueue: d.profile.has_queue ?? d.profile.queue,
+      hasOrders: d.has_orders ?? false,
+      role: d.role,
+      analyticsDays: d.plan.analytics_days,
+    });
+  const active = view === "new" ? "orders" : view === "payments" ? "settings" : view;
+  const section = navigation.find(item => item.id === active);
+  const allowed = Boolean(section) &&
+    (view !== "new" || createOrders) && (view !== "payments" || paymentSettings);
+  const title = view === "overview" ? "Business dashboard"
+    : view === "new" ? "New Order"
+    : view === "payments" ? "Payment Settings"
+    : section?.label ?? "Business workspace";
   return (
-    <div className="stack">
-      <h2>{d.profile.name}</h2>
-      <p>
-        {d.role} · {d.plan.title} plan · Test billing
-      </p>
-      {d.profile.suspended ? (
-        <p role="alert">
-          Business suspended. Contact the platform administrator.
-        </p>
-      ) : (
+    <BusinessDashboardLayout business={id} name={d.profile.name} title={title}
+      active={active} navigation={navigation} toolbar={toolbar}>
+      {!allowed ? <p role="alert">This section is unavailable for this business.</p> : (
         <>
-          <nav className="inline-actions" aria-label="Workspace sections">
-            {currentView !== "overview" && (
-              <Link className="button secondary" href={workspaceUrl(id)}>Business overview</Link>
-            )}
-            <Link className="button secondary" href={shopUrl(id)}>
-              Preview public page
-            </Link>
-            {canOperate && (
-              <>
-                {canQueue && currentView !== "queue" && (
-                  <Link
-                    className="button primary"
-                    href={"/owner/?business=" + id + "&view=queue"}
-                  >
-                    {d.profile.queue ? "Queue controls" : "Existing queue"}
-                  </Link>
-                )}
-                {canOrder && currentView !== "orders" && (
-                  <Link
-                    className="button primary"
-                    href={"/owner/orders/?business=" + id}
-                  >
-                    Order management
-                  </Link>
-                )}
-              </>
-            )}
-          </nav>
-          {currentView === "queue" ? (
-            canQueue ? <OwnerShop shop={id} /> : <p role="alert">Queue controls are unavailable for this business.</p>
-          ) : currentView === "orders" ? (
-            canOrder ? <OwnerOrders shop={id} /> : <p role="alert">Order management is unavailable for this business.</p>
-          ) : (
-            <WorkspaceOverview d={d} refresh={r.refresh} staffSettings={staffSettings} />
+          {view === "overview" && (
+            overview === "orders" ? <OrderOverview shop={id} createOrders={createOrders} />
+            : overview === "queue" && capabilities.queue ? <QueueOverview shop={id} />
+            : <section className="business-card">
+                <h2>Active usage</h2>
+                <p>{d.usage.tokens} active tokens</p>
+                <p>{d.usage.orders} active orders</p>
+              </section>
           )}
+          {(view === "orders" || view === "new") && <OwnerOrders shop={id} view={view} />}
+          {(view === "queue" || view === "services" || view === "history") &&
+            <OwnerShop key={view} shop={id} view={view} />}
+          {view === "analytics" && <Analytics id={id} max={d.plan.analytics_days} queue={d.profile.queue} />}
+          {view === "notifications" && <Notifications shop={id} owner />}
+          {view === "payments" && <PaymentSettings shop={id} />}
+          {view === "settings" && (
+            <>
+              <ProfileEditor p={d.profile} refresh={r.refresh} />
+              <details className="panel">
+                <summary>Onboarding checklist</summary>
+                <ul>
+                  {Object.entries(d.checklist).map(([label, done]) => (
+                    <li key={label}>{label} ({done ? "complete" : "pending"})</li>
+                  ))}
+                </ul>
+              </details>
+              <Link className="text-link" href={shopUrl(id)}>Preview public page</Link>
+              <PrintableQr href={shopUrl(id)} name={d.profile.name} />
+              {paymentSettings && <Link className="button secondary" href={dashboardUrl(id, "payments")}>
+                Payment Settings
+              </Link>}
+              {createOrders && <OwnerOrders shop={id} view="settings" />}
+              <details className="panel"><summary>Business plan</summary>
+                <Pricing shop={id} current={d.plan.code} refresh={r.refresh} />
+              </details>
+            </>
+          )}
+          {capabilities.manage && staffSettings && <Team d={d} refresh={r.refresh} />}
         </>
       )}
-    </div>
-  );
-}
-function WorkspaceOverview({ d, refresh, staffSettings }: {
-  d: Summary;
-  refresh: () => void;
-  staffSettings: boolean;
-}) {
-  const id = d.profile.id;
-  return (
-    <>
-      <section className="panel">
-        <h3>Onboarding checklist</h3>
-        {Object.entries(d.checklist).map(([k, v]) => (
-          <p key={k}>
-            {v ? "Complete" : "Pending"} · {k}
-          </p>
-        ))}
-      </section>
-      {d.role === "owner" && (
-        <>
-          <ProfileEditor p={d.profile} refresh={refresh} />
-          <PrintableQr href={shopUrl(id)} name={d.profile.name} />
-          <Pricing shop={id} current={d.plan.code} refresh={refresh} />
-          {staffSettings && <Team d={d} refresh={refresh} />}
-        </>
-      )}
-      <section className="panel">
-        <h3>Active usage</h3>
-        <p>
-          {d.profile.queue
-            ? `${d.usage.tokens} / ${d.plan.token_limit} queue tokens`
-            : `${d.usage.orders} / ${d.plan.order_limit} service orders`}
-        </p>
-      </section>
-      {d.role !== "operator" &&
-        (d.plan.analytics_days ? (
-          <Analytics
-            queue={d.profile.queue}
-            id={id}
-            max={d.plan.analytics_days}
-          />
-        ) : (
-          <p>
-            Business analytics are available on the Pro and Business plans.
-          </p>
-        ))}
-    </>
+      {register && <div className="business-register">{register}</div>}
+    </BusinessDashboardLayout>
   );
 }
 function Team({ d, refresh }: { d: Summary; refresh: () => void }) {
@@ -331,7 +294,7 @@ export function Pricing({
     <section className="panel">
       <h2>Plans and subscriptions</h2>
       <p>
-        Test billing · Plan changes update workspace allowances. No payment is
+        {!shop && "Test billing. "}Plan changes update workspace allowances. No payment is
         collected.
       </p>
       <div className="plan-grid">
@@ -343,7 +306,7 @@ export function Pricing({
               {p.token_limit} active tokens · {p.order_limit} active orders
             </p>
             <p>
-              {p.seats} staff seats ·{" "}
+              {!shop && `${p.seats} staff seats. `}
               {p.analytics_days
                 ? p.analytics_days + " days of analytics"
                 : "Basic dashboard"}
@@ -359,7 +322,7 @@ export function Pricing({
                       await billing.change(shop, p.code);
                       refresh?.();
                     },
-                    "Test plan updated.",
+                    "Plan updated.",
                   )
                 }
               >

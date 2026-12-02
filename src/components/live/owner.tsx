@@ -11,21 +11,40 @@ import {
 } from "./queue-ui";
 import { QueueSettings } from "./configure";
 import { PrintableQr } from "../business-qr";
-import { Notifications } from "../notifications";
-export function OwnerShop({ shop }: { shop: string }) {
+export function OwnerShop({ shop, view }: { shop: string; view: "queue" | "services" | "history" }) {
   const [page, setPage] = useState(0);
   const r = useShop(shop, page);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
   if (!r.data) return <p role="status">Loading queue…</p>;
   if (!r.data.owner) return <p>Owner access required.</p>;
+  if (view === "services") return r.data.manager
+    ? <QueueSettings snapshot={r.data} refresh={r.refresh} />
+    : <p role="alert">Owner access required.</p>;
+  if (view === "history") return (
+      <section className="panel live-settings">
+        <h2>Token history · {r.data.history_count}</h2>
+        {r.data.history.map((t) => (
+          <p key={t.id}>
+            #{t.number} · {t.service_name} · {t.status}
+          </p>
+        ))}
+        {!r.data.history.length && <p>No past visits on this page.</p>}
+        <div className="inline-actions">
+          {page > 0 && (
+            <button onClick={() => setPage(page - 1)}>Previous page</button>
+          )}
+          {(page + 1) * 25 < r.data.history_count && (
+            <button onClick={() => setPage(page + 1)}>Next page</button>
+          )}
+        </div>
+      </section>
+  );
   return (
     <Desk
       s={r.data}
       received={r.received}
       refresh={r.refresh}
       online={r.online}
-      page={page}
-      setPage={setPage}
     />
   );
 }
@@ -34,15 +53,11 @@ function Desk({
   received,
   refresh,
   online,
-  page,
-  setPage,
 }: {
   s: Snapshot;
   received: number;
   refresh: () => void;
   online: boolean;
-  page: number;
-  setPage: (n: number) => void;
 }) {
   const { busy, error, run } = useCommand(refresh);
   const now = useQueueClock(s, received);
@@ -176,29 +191,7 @@ function Desk({
           <p>The waiting list is empty.</p>
         )}
       </section>
-      {s.manager !== false && (
-        <>
-          <QueueSettings snapshot={s} refresh={refresh} />
-          <Notifications shop={shop} owner />
-        </>
-      )}
-      <section className="panel live-settings">
-        <h2>Token history · {s.history_count}</h2>
-        {s.history.map((t) => (
-          <p key={t.id}>
-            #{t.number} · {t.service_name} · {t.status}
-          </p>
-        ))}
-        {!s.history.length && <p>No past visits on this page.</p>}
-        <div className="inline-actions">
-          {page > 0 && (
-            <button onClick={() => setPage(page - 1)}>Previous page</button>
-          )}
-          {(page + 1) * 25 < s.history_count && (
-            <button onClick={() => setPage(page + 1)}>Next page</button>
-          )}
-        </div>
-      </section>
+
     </>
   );
 }

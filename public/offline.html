@@ -5,10 +5,16 @@
     content="width=device-width,initial-scale=1"
   /><meta name="theme-color" content="#f7d563" /><title>
     Offline | Qevanta</title
-  ><style>
+  ><script>
+    try {
+      if (localStorage.getItem("qevanta-theme") === "light") document.documentElement.dataset.theme = "light";
+    } catch {}
+  </script><style>
+    :root { color-scheme: dark; background: #171815; }
+    :root[data-theme="light"] { color-scheme: light; background: #fff; }
     body {
       font: 18px/1.6 system-ui;
-      color: #22261f;
+      color: light-dark(#22261f, #f0efe9);
       max-width: 32rem;
       margin: 16vh auto;
       padding: 24px;
@@ -22,7 +28,7 @@
     a {
       display: inline-block;
       background: #f7d563;
-      color: inherit;
+      color: #22261f;
       padding: 10px 20px;
       border-radius: 8px;
       text-decoration: none;

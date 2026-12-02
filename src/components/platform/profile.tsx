@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
+import { CircleCheck, MessageCircle, QrCode, UsersRound } from "lucide-react";
 import {
   categories,
   discoveryCategory,
@@ -13,8 +14,9 @@ import {
   workspaces,
 } from "@/lib/platform";
 import { liveConfigured } from "@/lib/supabase/client";
-import { useQueueSession } from "../live/session";
-import { Access, fields, ReadState, usePlatformRead } from "./shared";
+import { PhoneAccess, useQueueSession } from "../live/session";
+import { RegistrationStep } from "../registration-step";
+import { fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { businesses } from "@/lib/catalog";
 import { registerBusiness } from "@/lib/demo-store";
@@ -88,28 +90,51 @@ function ProfileFields({ p, queue }: { p?: Profile; queue: boolean }) {
     </>
   );
 }
+const registrationBenefits = [
+  { Icon: MessageCircle, tone: "green", title: "Automatic WhatsApp Updates",
+    text: "Send supported updates to customers who opt in when WhatsApp is enabled." },
+  { Icon: UsersRound, tone: "gold", title: "Live Queue Dashboard",
+    text: "See who is waiting and call the next customer." },
+  { Icon: QrCode, tone: "blue", title: "QR Code for Your Counter",
+    text: "Walk-ins scan to join your queue from their phone." },
+];
+
 export function Registration({ demo = false }: { demo?: boolean }) {
-  const { user } = useQueueSession();
+  const { user, ready } = useQueueSession();
   return (
-    <div className="container page narrow">
-      <Link className="back" href="/owner/">
-        Owner dashboard
-      </Link>
-      <h1>Register your business with Qevanta</h1>
-      {demo ? (
-        <>
-          <p>Demo workspace · Use sample details on this device.</p>
-          <RegistrationForm demo />
-        </>
-      ) : (
-        <Access emailLogin>
-          {user?.email_confirmed_at ? (
-            <LiveRegistration />
-          ) : (
+    <div className="registration-main">
+      <section className="registration-intro" aria-labelledby="registration-heading">
+        <p className="registration-eyebrow">For business owners</p>
+        <h1 id="registration-heading">Register your business with Qevanta</h1>
+        <p className="registration-lead">Set up your workspace so customers can join your queue or follow their orders.</p>
+        <ul className="registration-benefits">
+          {registrationBenefits.map(({ Icon, tone, title, text }) => (
+            <li key={title}>
+              <Icon size={22} strokeWidth={1.8} data-tone={tone} aria-hidden />
+              <div><h2>{title}</h2><p>{text}</p></div>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="registration-card" aria-label="Business registration">
+        {demo ? (
+          <div className="registration-details">
+            <p>Demo workspace · Use sample details on this device.</p>
+            <RegistrationForm demo />
+          </div>
+        ) : !ready ? (
+          <p role="status">Restoring your session…</p>
+        ) : !user || user.is_anonymous ? (
+          <PhoneAccess emailLogin registration />
+        ) : user.email_confirmed_at ? (
+          <LiveRegistration key={user.id} />
+        ) : (
+          <div className="registration-details">
             <p>Sign out and verify your email to register a business.</p>
-          )}
-        </Access>
-      )}
+            <PhoneAccess emailLogin />
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -124,7 +149,14 @@ function LiveRegistration() {
   if (!memberships.data || memberships.error)
     return <ReadState {...memberships} retry={memberships.refresh} />;
   if (returningOwner && !createAnother) return <p role="status">Opening your workspace...</p>;
-  return <RegistrationForm />;
+  return (
+    <div className="registration-details">
+      <RegistrationStep step={3} />
+      <h2>Add your business details</h2>
+      <p className="registration-verified"><CircleCheck size={18} aria-hidden /> Email verified</p>
+      <RegistrationForm />
+    </div>
+  );
 }
 function RegistrationForm({ demo = false }: { demo?: boolean }) {
   const [category, setCategory] = useState<(typeof categories)[number]>(

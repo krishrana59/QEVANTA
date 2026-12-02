@@ -6,7 +6,8 @@ import "@fontsource/dm-sans/latin-700.css";
 import "@fontsource/lora/latin-500.css";
 import "@fontsource/lora/latin-500-italic.css";
 import "./globals.css";
-import { Header } from "@/components/header";
+import { initializeTheme } from "@/lib/theme";
+import { Header, CustomerChrome, LandingThemeToggle } from "@/components/header";
 import { Brand } from "@/components/brand";
 import { Pwa } from "@/components/pwa";
 import { QueueSession } from "@/components/live/session";
@@ -30,15 +31,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Run before the first paint to restore the visitor's saved theme. */}
+        <script dangerouslySetInnerHTML={{ __html: initializeTheme }} />
+      </head>
       <body>
         <QueueSession>
           <a href="#main" className="skip-link">
             Skip to content
           </a>
-          <Header />
+          <CustomerChrome><Header /></CustomerChrome>
           <main id="main">{children}</main>
-          <footer>
+          <CustomerChrome><footer>
             <div className="container footer-inner">
               <Brand />
               <span>
@@ -47,9 +52,10 @@ export default function RootLayout({
                   : "Demo · Simulated experience"}
               </span>
               <Link href="/owner/register/">Register a business</Link>
+              <LandingThemeToggle />
               <Link href="/pricing/">Business plans</Link>
             </div>
-          </footer>
+          </footer></CustomerChrome>
           <Pwa />
         </QueueSession>
       </body>

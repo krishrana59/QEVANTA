@@ -36,6 +36,7 @@ export function WorkspaceMode({
 function ModeTabs({ live, demo }: { live: ReactNode; demo: ReactNode }) {
   const path = usePathname();
   const examples = useSearchParams().get("demo") === "1";
+  if (path.startsWith("/owner") && !examples) return live;
   return (
     <>
       <div className="container mode-strip">

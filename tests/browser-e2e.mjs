@@ -303,22 +303,60 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       headless: true,
     });
+    await checkLanding(browser, base);
     const a = await localContext(browser, {
       viewport: { width: 390, height: 844 },
     });
     const o = await a.newPage();
     o.setDefaultTimeout(12000);
+    await o.clock.install();
     await o.goto(base + "/owner/register/");
-    await o.getByLabel("Business email").fill("owner@example.test");
-    await o.getByRole("button",{name:"Request email code"}).click();
-    await o.getByLabel("Email code for owner@example.test").fill("000000");
-    await o.getByRole("button",{name:"Verify OTP"}).click();
-    await o.getByRole("alert").filter({hasText:"Invalid verification code"}).waitFor();
-    await o.getByLabel("Email code for owner@example.test").fill("111111");
-    await o.getByRole("button",{name:"Verify OTP"}).click();
-    await o.getByRole("alert").filter({hasText:"expired"}).waitFor();
-    await o.getByLabel("Email code for owner@example.test").fill("123456");
-    await o.getByRole("button",{name:"Verify OTP"}).click();
+    const ownerTheme = o.getByRole("button", { name: "Light mode", exact: true });
+    await ownerTheme.click();
+    assert.equal(await o.locator("html").getAttribute("data-theme"), "light");
+    await ownerTheme.click();
+    const registration = o.getByRole("region", { name: "Business registration" });
+    await registration.getByText("Step 1 of 3 · Verify your email").waitFor();
+    for (const title of ["Automatic WhatsApp Updates", "Live Queue Dashboard", "QR Code for Your Counter"])
+      await o.getByRole("heading", { name: title, exact: true }).waitFor();
+    assert.equal(await o.getByRole("link", { name: "Customer website" }).count(), 0);
+    assert.equal(await o.getByRole("button", { name: "I already have an email code" }).count(), 0);
+    for (const width of [320, 390, 768, 1440]) {
+      await o.setViewportSize({ width, height: 844 });
+      assert.ok(await o.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        "Registration overflow at " + width);
+    }
+    await o.setViewportSize({ width: 390, height: 844 });
+    const emailField = registration.getByLabel("Business email", { exact: true });
+    const sendCode = registration.getByRole("button", { name: "Send me a code", exact: true });
+    const emailCode = registration.getByLabel("Email code for owner@example.test");
+    const verifyCode = registration.getByRole("button", { name: "Verify and Continue", exact: true });
+    await emailField.fill("owner@example.test");
+    await sendCode.click();
+    await registration.getByText("Step 2 of 3 · Enter the code").waitFor();
+    assert.equal(await registration.locator(".registration-code-boxes span").count(), 6);
+    assert.ok(await verifyCode.isDisabled());
+    await registration.getByRole("button", { name: "Change Email" }).click();
+    await registration.getByText("Step 1 of 3 · Verify your email").waitFor();
+    assert.equal(await emailField.inputValue(), "owner@example.test");
+    await o.clock.fastForward(61000);
+    await sendCode.click();
+    const resendCode = registration.getByRole("button", { name: /^Resend Code/ });
+    await resendCode.waitFor();
+    assert.ok(await resendCode.isDisabled());
+    await o.clock.fastForward(61000);
+    await Promise.all([o.waitForResponse(response => response.url().includes("/auth/v1/otp") && response.ok()),
+      resendCode.click()]);
+    await emailCode.fill("000000");
+    await verifyCode.click();
+    await registration.getByRole("alert").filter({ hasText: "Invalid verification code" }).waitFor();
+    await emailCode.fill("111111");
+    await verifyCode.click();
+    await registration.getByRole("alert").filter({ hasText: "expired" }).waitFor();
+    await emailCode.fill("123456");
+    await verifyCode.click();
+    await registration.getByText("Step 3 of 3 · Business details").waitFor();
+    await registration.getByText("Email verified", { exact: true }).waitFor();
     await o.getByLabel("Business name",{exact:true}).waitFor();
     await o.getByLabel("Business category",{exact:true}).selectOption("Boutique & Tailoring");
     assert.equal(await o.getByLabel("Opening time").count(),0);
@@ -329,9 +367,31 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByLabel("Business contact phone").fill("+919876543210");
     await o.getByRole("button",{name:"Create workspace"}).click();
     await o.getByRole("heading",{name:"Willow Studio"}).waitFor();
-    assert.equal(await o.getByRole("link",{name:"Queue controls"}).count(),0);
-    await o.getByRole("link",{name:"Order management",exact:true}).click();
-    await o.getByRole("button", { name: "Payment Settings" }).click();
+    assert.equal(await o.getByRole("link",{name:"Live Queue"}).count(),0);
+    assert.equal(await o.getByRole("navigation",{name:"Main navigation"}).count(),0);
+    assert.equal(await o.getByText("Phase 1 demo",{exact:true}).count(),0);
+    assert.equal(await o.getByText(/Test billing/).count(),0);
+    await o.getByRole("heading", { name: "Recent orders" }).waitFor();
+    await o.getByText("No orders yet.", { exact: true }).waitFor();
+    const menu = o.getByRole("button", { name: "Menu", exact: true });
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    await menu.click();
+    const boutiqueNav = o.getByRole("navigation", { name: "Business navigation" });
+    assert.deepEqual(await boutiqueNav.getByRole("link").allTextContents(),
+      ["Dashboard", "Orders", "Notifications", "Settings"]);
+    assert.equal(await boutiqueNav.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current"), "page");
+    await menu.click();
+    await o.getByRole("link",{name:"Customer website"}).click();
+    await o.waitForURL(base + "/?site=customer");
+    assert.equal(await o.getByRole("navigation",{name:"Main navigation",includeHidden:true}).count(), 0);
+    await o.goto(base + "/discover/");
+    await o.locator("header").getByRole("link",{name:"Qevanta home"}).click();
+    await o.waitForURL(base + "/?site=customer");
+    await o.locator("header").getByRole("link",{name:"Register Business",exact:true}).click();
+    await o.waitForURL(base + "/owner/");
+    await clickBusinessNav(o, "Orders");
+    await clickBusinessNav(o, "Settings");
+    await o.getByRole("link", { name: "Payment Settings" }).click();
     await o.getByLabel("Business UPI QR image").setInputFiles("public/icon-192.png");
     await o.getByRole("button", { name: "Save QR" }).click();
     await o.getByText("Payment QR saved.").waitFor();
@@ -354,11 +414,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await Promise.all([linkPage.waitForResponse(r => r.url().includes("/auth/v1/otp") && r.ok()),resend.click()]);
     await otp.fill("123456");
     await linkPage.getByRole("button",{name:"Verify OTP"}).click();
+    await linkPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+    await linkPage.locator(".owner-account summary").click();
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
+    await linkPage.locator(".owner-account summary").click();
     await linkPage.reload();
+    await linkPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+    await linkPage.locator(".owner-account summary").click();
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
+    await linkPage.locator(".owner-account summary").click();
     await linkPage.goto(base+"/owner/orders/");
-    await linkPage.getByRole("button", {name:"Settings & workflow"}).waitFor();
+    await linkPage.getByRole("heading", {name:"Willow Studio"}).waitFor();
+    await linkPage.locator(".owner-account summary").click();
     await linkPage.getByRole("button",{name:"Sign out"}).click();
     await linkPage.getByLabel("Business email").waitFor();
     await linkPage.reload();
@@ -372,11 +439,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await recover.getByText("Link your business email to keep this workspace").waitFor();
     assert.equal(await recover.getByRole("button",{name:"Create workspace"}).count(),0);
     await recover.getByLabel("Business email").fill("owner@example.test");
-    await recover.getByRole("button",{name:"Request email code"}).click();
+    await recover.getByRole("button",{name:"Send me a code"}).click();
     await recover.getByLabel("Email code for owner@example.test").fill("654321");
-    await recover.getByRole("button",{name:"Verify OTP"}).click();
+    await recover.getByRole("button",{name:"Verify and Continue"}).click();
     await recover.waitForURL(base+"/owner/");
+    await recover.getByRole("heading", { name: "Willow Studio" }).waitFor();
+    await recover.locator(".owner-account summary").click();
     await recover.getByText(/Verified email: owner@example.test/).waitFor();
+    await recover.locator(".owner-account summary").click();
     await recovery.close();
     const limited = await localContext(browser,{});
     const retry = await limited.newPage();
@@ -391,16 +461,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await retry.getByRole("button",{name:"I already have an email code"}).click();
     await retry.getByLabel("Email code for owner@example.test").fill("123456");
     await retry.getByRole("button",{name:"Verify OTP"}).click();
+    await retry.getByRole("heading", { name: "Willow Studio" }).waitFor();
+    await retry.locator(".owner-account summary").click();
     await retry.getByText(/Verified email: owner@example.test/).waitFor();
+    await retry.locator(".owner-account summary").click();
     await limited.close();
 
-    await o.getByRole("button", { name: "Settings & workflow" }).click();
+    await clickBusinessNav(o, "Settings");
     await o.getByLabel("Customer contact information").fill("Willow reception");
     await o.getByLabel("Pickup instructions").fill("Collect at counter B");
     await o.getByRole("button", { name: "Save business settings" }).click();
     await o.getByText("Contact, pickup and order settings saved.").waitFor();
     await tick();
-    await o.getByRole("button", { name: "Notifications", exact: true }).click();
+    await clickBusinessNav(o, "Notifications");
     await o
       .getByRole("button", { name: "Notification settings & delivery" })
       .click();
@@ -448,7 +521,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       ),
       "320px preference overflow",
     );
-    await o.getByRole("button", { name: "New order", exact: true }).click();
+    await clickBusinessNav(o, "Dashboard");
+    await o.getByRole("link", { name: "New Order", exact: true }).click();
     await o.getByLabel("Customer name").fill("Sana Test");
     await o
       .getByLabel("Customer phone with country code")
@@ -538,7 +612,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await p.getByText(/100.25 .*Awaiting Owner Verification/).waitFor();
     const cashier = await a.newPage();
     await cashier.goto(base+"/owner/orders/");
-    await cashier.getByRole("button",{name:"Payment Settings"}).click();
+    await clickBusinessNav(cashier, "Settings");
+    await cashier.getByRole("link",{name:"Payment Settings"}).click();
     await cashier.getByText("UPI reference: TEST-RECEIPT").waitFor();
     await cashier.getByRole("button",{name:"Confirm bank credit"}).click();
     await cashier.getByText("Payment confirmed.").waitFor();
@@ -562,6 +637,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       .getByRole("button", { name: "Mark Collected", exact: true })
       .click();
     await o.getByText("Collected", { exact: true }).first().waitFor();
+    await clickBusinessNav(o, "Dashboard");
+    await o.locator(".business-metrics").getByText("Completed", { exact: true }).waitFor();
+    assert.equal(await o.locator(".business-metrics > div").filter({ hasText: "Completed" }).locator("dd").innerText(), "1");
+    await o.getByRole("link", { name: /^View order SO-/ }).first().click();
+    await o.getByRole("button", { name: "Back to orders" }).waitFor();
     await o.getByRole("button", { name: "Back to orders" }).click();
     await o.getByLabel("Search ID, customer name or phone").fill("9999999982");
     await o.getByLabel("Order group").selectOption("completed");
@@ -585,7 +665,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       ).rows[0].n,
       1,
     );
-    await o.getByRole("button", {name:"New order",exact:true}).click();
+    await o.getByRole("link", {name:"New Order",exact:true}).click();
     const source = o.getByLabel(/WhatsApp consent for this order/);
     assert.equal(await source.inputValue(),"");
     await o.getByLabel("Customer name").fill("Walk-in customer");
@@ -647,7 +727,149 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   process.exitCode = 1;
 });
 
+async function checkLanding(browser, base) {
+  const context = await localContext(browser, { reducedMotion: "no-preference", colorScheme: "light" });
+  try {
+    const page = await context.newPage();
+    await page.clock.install();
+    await page.goto(base);
+    const hero = page.getByRole("region", { name: "Qevanta for local businesses" });
+    await hero.getByRole("heading", { name: /More business/ }).waitFor();
+    assert.equal(await hero.getByRole("link", { name: "Register your business" }).getAttribute("href"), "/owner/register/");
+    assert.equal(await hero.getByRole("link", { name: "Explore businesses" }).count(), 0);
+    assert.equal(await page.getByText("In your neighborhood", { exact: true }).count(), 0);
+    await page.clock.fastForward(5000);
+    await hero.getByRole("heading", { name: /More style/ }).waitFor();
+    await hero.getByRole("button", { name: "Pause banners" }).click();
+    await hero.getByRole("button", { name: "Show Clinics", exact: true }).click();
+    await page.clock.fastForward(6000);
+    await hero.getByRole("heading", { name: /More care/ }).waitFor();
+    assert.equal(await hero.getByRole("button", { name: "Show Clinics", exact: true }).getAttribute("aria-pressed"), "true");
+    const photo = await hero.locator("img.landing-banner-active").evaluate(async img => {
+      await img.decode();
+      return img.currentSrc;
+    });
+    assert.match(photo, /clinic-(640|1440)\.webp$/);
+    const categories = page.getByRole("region", { name: "Services we support" });
+    const originalURL = page.url();
+    assert.equal(await categories.getByRole("link").count(), 0);
+    for (const [category, title, image] of [
+      ["Barbershops", "More business.", "barbershop"],
+      ["Salons", "More style.", "salon"],
+      ["Boutique & Tailoring", "More stitching.", "tailoring"],
+      ["Bike repair", "More repairs.", "bike-repair"],
+      ["Appliance repair", "Smoother repairs.", "appliance-repair"],
+      ["Clinics", "More care.", "clinic"],
+      ["Restaurants", "More hospitality.", "restaurant"],
+      ["Other Services", "More service.", "local-services"],
+    ]) {
+      const card = categories.getByRole("button", { name: category, exact: true });
+      const description = hero.locator(".landing-hero-description");
+      const previous = await description.textContent();
+      await card.click();
+      await hero.getByRole("heading", { name: new RegExp(title) }).waitFor();
+      assert.notEqual(await description.textContent(), previous);
+      assert.equal(await card.getAttribute("aria-pressed"), "true");
+      assert.equal(await hero.getByRole("button", { name: "Show " + category, exact: true })
+        .getAttribute("aria-pressed"), "true");
+      assert.match(await hero.locator("img.landing-banner-active").getAttribute("src"),
+        new RegExp("/" + image + "-1440\.webp$"));
+      assert.equal(page.url(), originalURL);
+      assert.equal(context.pages().length, 1);
+    }
+    await hero.getByRole("button", { name: "Play banners" }).click();
+    await page.clock.fastForward(5000);
+    await hero.getByRole("heading", { name: /More business/ }).waitFor();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.reload();
+    await hero.getByRole("button", { name: "Play banners" }).waitFor();
+    await page.clock.fastForward(6000);
+    await hero.getByRole("heading", { name: /More business/ }).waitFor();
+    const header = page.getByRole("banner");
+    const logo = header.getByRole("link", { name: "Qevanta home", exact: true });
+    const register = header.getByRole("link", { name: "Register Business", exact: true });
+    assert.equal(await register.getAttribute("href"), "/owner/register/");
+    for (const width of [320, 390, 768, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await header.getByRole("link", { includeHidden: true }).count(), 2);
+      assert.equal(await header.getByRole("button", { includeHidden: true }).count(), 0);
+      assert.equal(await header.getByRole("navigation", { includeHidden: true }).count(), 0);
+      const [left, right] = await Promise.all([logo.boundingBox(), register.boundingBox()]);
+      assert.ok(left && right && left.x + left.width < right.x &&
+        Math.abs(left.y + left.height / 2 - right.y - right.height / 2) <= 1 &&
+        right.x + right.width <= width, "Landing header alignment at " + width);
+      const layout = await page.evaluate(() => {
+        const root = document.documentElement;
+        const sections = [".landing-header", ".landing-hero", ".landing-services",
+          ".landing-about", ".landing-steps", ".landing-callout", "footer"];
+        return {
+          viewport: root.clientWidth,
+          page: root.scrollWidth,
+          sections: sections.map(selector => {
+            const { x, width, height } = document.querySelector(selector).getBoundingClientRect();
+            return { x, width, height };
+          }),
+          categoryRows: [...document.querySelectorAll(".landing-category")]
+            .map(card => card.getBoundingClientRect().top),
+          contentStarts: [".landing-hero-content", ".landing-section-heading", "footer .footer-inner > span"]
+            .map(selector => document.querySelector(selector).getBoundingClientRect().x),
+        };
+      });
+      assert.ok(layout.page <= layout.viewport, "Landing overflow at " + width);
+      if (width >= 768) {
+        for (const section of layout.sections) {
+          assert.equal(section.x, 0, "Section left edge at " + width);
+          assert.equal(section.width, layout.viewport, "Section width at " + width);
+        }
+        assert.ok(layout.contentStarts.every(start => Math.abs(start - left.x) <= 1),
+          "Shared header, hero, category and footer alignment at " + width);
+      } else {
+        assert.equal(layout.sections[0].x, 10, "Mobile header inset");
+        assert.ok(layout.sections[1].height >= 390, "Mobile hero minimum height");
+        assert.equal(new Set(layout.categoryRows).size, 4, "Mobile category rows");
+      }
+      assert.equal(layout.categoryRows.length, 8);
+      if (width >= 1280) {
+        assert.ok(layout.sections[1].height >= 500 && layout.sections[1].height <= 600,
+          "Desktop hero height at " + width);
+        assert.equal(new Set(layout.categoryRows).size, 1, "Desktop category row at " + width);
+      }
+    }
+    const theme = page.getByRole("button", { name: "Light mode", exact: true });
+    await page.getByRole("contentinfo").getByRole("button", { name: "Light mode", exact: true }).waitFor();
+    assert.equal(await page.locator("html").evaluate(root => getComputedStyle(root).colorScheme), "dark");
+    await theme.focus();
+    await page.keyboard.press("Space");
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    await page.reload();
+    await theme.waitFor();
+    assert.equal(await page.locator("html").evaluate(root => getComputedStyle(root).colorScheme), "light");
+    await hero.getByRole("link", { name: "How it works", exact: true }).click();
+    await page.waitForURL(url => url.hash === "#how-it-works");
+    await page.goto(base + "/discover/?category=Boutique%20%26%20Tailoring");
+    const discoveryNav = page.getByRole("navigation", { name: "Main navigation" });
+    await discoveryNav.getByRole("link", { name: "Discover", exact: true }).waitFor();
+    assert.equal(await discoveryNav.getByRole("link").count(), 4);
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    await theme.click();
+    assert.equal(await page.locator("html").evaluate(root => getComputedStyle(root).colorScheme), "dark");
+
+  } finally {
+    await context.close();
+  }
+}
+
+async function clickBusinessNav(page, name) {
+  await page.locator(".business-sidebar-header").waitFor();
+  const toggle = page.getByRole("button", { name: "Menu", exact: true });
+  const nav = page.getByRole("navigation", { name: "Business navigation" });
+  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") === "false")
+    await toggle.click();
+  await nav.getByRole("link", { name, exact: true }).click();
+}
+
 async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) {
+  await ownerPage.setViewportSize({ width: 390, height: 844 });
   await ownerPage.goto(base + "/owner/register/");
   await ownerPage.waitForURL(base + "/owner/");
   await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
@@ -665,14 +887,23 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
     await ownerPage.getByLabel(label, { exact: true }).fill(value);
   await ownerPage.getByRole("button", { name: "Create workspace" }).click();
   await ownerPage.getByRole("heading", { name: "Elm Salon" }).waitFor();
-  assert.equal(await ownerPage.getByRole("link",{name:"Order management",exact:true}).count(),0);
+  await ownerPage.getByRole("heading", { name: "Recent queue activity" }).waitFor();
+  const salonMenu = ownerPage.getByRole("button", { name: "Menu", exact: true });
+  await salonMenu.click();
+  assert.deepEqual(await ownerPage.getByRole("navigation", { name: "Business navigation" })
+    .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Notifications", "Settings"]);
+  await salonMenu.click();
+  await clickBusinessNav(ownerPage, "Settings");
+  await ownerPage.getByText("Business plan",{exact:true}).click();
   await ownerPage
     .getByRole("button", { name: "Select Pro", exact: true })
     .click();
-  await ownerPage.getByText("No activity in this period.").waitFor();
+
   const href = await ownerPage
     .getByRole("link", { name: "Preview public page" })
     .getAttribute("href");
+  await clickBusinessNav(ownerPage, "Analytics");
+  await ownerPage.getByText("No activity in this period.").waitFor();
   for (const width of [320, 768, 1440]) {
     await ownerPage.setViewportSize({ width, height: 840 });
     assert.ok(
@@ -698,18 +929,37 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   const salon = await switcher.inputValue();
   const boutique = await switcher.locator("option", { hasText: "Willow Studio" }).getAttribute("value");
   await switcher.selectOption(boutique);
-  await ownerPage.getByRole("button", { name: "New order", exact: true }).waitFor();
+  await ownerPage.getByRole("link", { name: "New Order", exact: true }).waitFor();
   await ownerPage.reload();
   await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+  await ownerPage.getByRole("heading", { name: "Recent orders" }).waitFor();
+  await pg.query("update queue_private.subscriptions set suspended=true where business_id=$1", [salon]);
+  await ownerPage.goto(base + "/owner/?business=" + salon);
+  await ownerPage.getByRole("alert").filter({ hasText: "Business suspended" }).waitFor();
+  assert.equal(await ownerPage.getByRole("navigation", { name: "Business navigation" }).count(), 0);
+  assert.equal(await ownerPage.getByRole("heading", { name: "Recent orders" }).count(), 0);
+  await pg.query("update queue_private.subscriptions set suspended=false where business_id=$1", [salon]);
   await ownerPage.goto(base + "/owner/orders/?business=" + crypto.randomUUID());
   await ownerPage.getByRole("alert").filter({ hasText: "do not have access" }).waitFor();
-  assert.equal(await ownerPage.getByRole("button", { name: "New order", exact: true }).count(), 0);
+  assert.equal(await ownerPage.getByRole("link", { name: "New Order", exact: true }).count(), 0);
+  const { rows: [privateBusiness] } = await pg.query(
+    "insert into public.businesses(name,area) values ('Private fixture shop','Local') returning id",
+  );
+  await pg.query("insert into public.business_owners values ($1,$2,$3)", [privateBusiness.id, adminId, crypto.randomUUID()]);
+  await ownerPage.goto(base + "/owner/?business=" + privateBusiness.id);
+  await ownerPage.getByRole("alert").filter({ hasText: "do not have access" }).waitFor();
+  assert.equal(await ownerPage.getByLabel("Business workspace").getByText("Private fixture shop").count(), 0);
+  assert.equal(await ownerPage.getByRole("heading", { name: "Recent orders" }).count(), 0);
   await ownerPage.goto(base);
   await ownerPage.waitForURL(base + "/owner/");
   await ownerPage.getByLabel("Business workspace", { exact: true }).selectOption(salon);
+  await clickBusinessNav(ownerPage, "Services");
+  await ownerPage.getByText("Queue settings & services",{exact:true}).waitFor();
+  await clickBusinessNav(ownerPage, "Live Queue");
   await ownerPage
     .getByRole("button", { name: "Open queue", exact: true })
     .click();
+  await clickBusinessNav(ownerPage, "Notifications");
   await ownerPage
     .getByRole("button", { name: "Notification settings & delivery" })
     .click();
@@ -745,10 +995,16 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await customerPage.getByText(/Arrival reminder for #1.*sandbox/).waitFor();
   await customerPage.getByRole("button", { name: "Confirm arrival" }).click();
   await customerPage.getByText(/Arrival · Arrived/).waitFor();
+  await clickBusinessNav(ownerPage, "Live Queue");
   await ownerPage.reload();
   await ownerPage.getByRole("button", { name: /Call next/ }).click();
   await ownerPage.getByRole("button", { name: "Complete & next" }).click();
+  await clickBusinessNav(ownerPage, "Dashboard");
+  await ownerPage.locator(".business-metrics").getByText("Completed tokens").waitFor();
+  assert.equal(await ownerPage.locator(".business-metrics > div").filter({ hasText: "Completed tokens" }).locator("dd").first().innerText(), "1");
+  await clickBusinessNav(ownerPage, "Token History");
   await ownerPage.getByText(/Haircut · completed/).waitFor();
+  await clickBusinessNav(ownerPage, "Live Queue");
   await ownerPage.getByRole("button",{name:"Show QR code"}).click();
   const qrUrl = await ownerPage.getByRole("link",{name:"Open business page"}).getAttribute("href");
   const guestContext = await localContext(ownerPage.context().browser(),{viewport:{width:360,height:800}});

@@ -40,7 +40,7 @@ function Qr({ data }: { data: string }) {
       src={"data:image/png;base64," + data}
       width={280}
       height={280}
-      style={{ objectFit: "contain", maxWidth: "100%" }}
+      style={{ objectFit: "contain", maxWidth: "100%", background: "white" }}
       alt="Business UPI payment QR code"
     />
   );
