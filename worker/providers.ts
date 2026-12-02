@@ -83,7 +83,7 @@ function parameters(job: Job): string[] | null {
       return data.expected && z.iso.date().safeParse(data.expected).success ? [...common,data.expected] : null;
     if (job.event === "boutique.order_delayed")
       return data.previous && data.revised && z.iso.date().safeParse(data.previous).success
-        && z.iso.date().safeParse(data.revised).success && data.revised > data.previous
+        && z.iso.date().safeParse(data.revised).success && data.revised >= data.previous
         ? [...common,data.previous,data.revised] : null;
     return common;
   }

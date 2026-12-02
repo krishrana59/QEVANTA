@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { orderDetail } from "@/lib/orders/api";
 import {
   currency,
@@ -16,10 +16,12 @@ export function OrderDetailPanel({
   id,
   shop,
   onChange,
+  boutiqueOwner,
 }: {
   id: string;
   shop: string | null;
   onChange: () => void;
+  boutiqueOwner: boolean;
 }) {
   const load = useCallback(() => orderDetail(shop, id), [shop, id]);
   const r = useResource(
@@ -33,6 +35,7 @@ export function OrderDetailPanel({
   return (
     <Details
       detail={r.data}
+      boutiqueOwner={boutiqueOwner}
       shop={shop}
       refresh={() => {
         r.refresh();
@@ -43,14 +46,17 @@ export function OrderDetailPanel({
 }
 function Details({
   detail: d,
+  boutiqueOwner,
   shop,
   refresh,
 }: {
   detail: OrderDetail;
+  boutiqueOwner: boolean;
   shop: string | null;
   refresh: () => void;
 }) {
   const a = useOrderAction();
+  const [delaying, setDelaying] = useState(false);
   function change(update: OrderChange, notice: string, afterSave?: () => void) {
     if (!shop) return;
     const input = {
@@ -75,16 +81,14 @@ function Details({
   function promise(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    change(
-      {
-        action: "promise",
-        details: {
-          date: String(f.get("date")),
-          time: String(f.get("time")) || null,
-        },
-      },
-      "Expected completion updated.",
-    );
+    const date = String(f.get("date") ?? "");
+    const time = String(f.get("time") ?? "") || null;
+    if (delaying) {
+      change({ action: "delay", details: { date, time, reason: String(f.get("reason") ?? "").trim() } },
+        "Delay confirmed. Delivery estimate updated.", () => setDelaying(false));
+    } else {
+      change({ action: "promise", details: { date, time } }, "Expected completion updated.");
+    }
   }
   function note(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -210,16 +214,21 @@ function Details({
             <small>Recorded {timestamp(v.at, d.timezone)}</small>
           </p>
         ))}
+        {shop && boutiqueOwner && d.category === "Boutique & Tailoring" && d.kind !== "complete" && !delaying && (
+          <button type="button" className="button secondary" disabled={a.busy} onClick={() => setDelaying(true)}>
+            Mark as delayed
+          </button>
+        )}
         {shop && d.kind !== "complete" && (
-          <form className="form-panel" onSubmit={promise}>
+          <form key={String(delaying) + d.revision} className="form-panel" onSubmit={promise}>
             <div className="form-pair">
               <label>
-                Revised completion date
+                {delaying ? "Revised delivery date" : "Revised completion date"}
                 <input
                   type="date"
                   name="date"
                   required
-                  defaultValue={d.promised_date}
+                  defaultValue={delaying ? "" : d.promised_date}
                 />
               </label>
               <label>
@@ -227,12 +236,19 @@ function Details({
                 <input
                   type="time"
                   name="time"
-                  defaultValue={d.promised_time?.slice(0, 5)}
+                  defaultValue={delaying ? "" : d.promised_time?.slice(0, 5)}
                 />
               </label>
             </div>
+            {delaying && <>
+              <label>Delay reason (optional, private)
+                <textarea name="reason" maxLength={1000} rows={2} />
+              </label>
+              <p>Confirming updates the estimate and queues a WhatsApp update for eligible customers.</p>
+              <button type="button" className="plain" disabled={a.busy} onClick={() => setDelaying(false)}>Cancel</button>
+            </>}
             <button className="button secondary" disabled={a.busy}>
-              Save revised estimate
+              {delaying ? "Confirm delay" : "Save revised estimate"}
             </button>
           </form>
         )}

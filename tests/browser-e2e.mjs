@@ -592,7 +592,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByLabel("Customer phone with country code").fill("+919876543299");
     await source.selectOption("Phone call");
     await o.getByLabel("Service description").fill("Alter a sleeve");
-    await o.getByLabel("Delivery date").fill("2031-04-10");
+    await o.getByLabel("Delivery date").fill("2020-04-10");
+    await o.getByLabel("Delivery time (optional)").fill("14:00");
     await o.getByLabel("Estimated price").fill("200");
     await o.getByRole("button",{name:"Create order",exact:true}).click();
     await o.getByText("Order created.",{exact:true}).waitFor();
@@ -602,6 +603,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       "select g.source,d.status,c.customer_id from queue_private.order_whatsapp_consent g join queue_private.notify_deliveries d using(order_id,business_id) join queue_private.notify_contacts c using(business_id,fingerprint) where c.phone=$1",
       ["+919876543299"]);
     assert.deepEqual(offline.rows,[{source:"Phone call",status:"sandbox",customer_id:null}]);
+    await o.getByText("Overdue",{exact:true}).waitFor();
+    await o.getByRole("button",{name:"Mark as delayed",exact:true}).click();
+    const revised = o.getByLabel("Revised delivery date");
+    assert.equal(await revised.evaluate(el=>el.validity.valueMissing),true);
+    await revised.fill("2020-04-10");
+    await o.getByLabel("Optional time").fill("16:15");
+    await o.getByLabel("Delay reason (optional, private)").fill("Awaiting fabric");
+    await o.getByRole("button",{name:"Confirm delay",exact:true}).click();
+    await o.getByText("Delay confirmed. Delivery estimate updated.").waitFor();
+    await o.getByText("Delay reason: Awaiting fabric").waitFor();
+    await tick();
+    const delays = await pg.query(
+      "select d.template,d.status from queue_private.notify_deliveries d join queue_private.notify_contacts c using(business_id,fingerprint) where c.phone=$1 order by d.created_at",
+      ["+919876543299"]);
+    assert.deepEqual(delays.rows,[{template:"boutique.order_created",status:"sandbox"},{template:"boutique.order_delayed",status:"sandbox"}]);
     const legacyCustomer = await localContext(browser, {});
     await legacyCustomer.addInitScript(s => localStorage.setItem("sb-127-auth-token",JSON.stringify(s)), customerSession);
     await checkWorkspace(o, await legacyCustomer.newPage(), base, tick, pg, customer);

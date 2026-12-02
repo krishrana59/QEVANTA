@@ -167,6 +167,7 @@ function ShopOrders({
             key={created ?? "list"}
             shop={workspace.business_id}
             initialOrder={created}
+            boutiqueOwner={workspace.manager === true && workspace.category === "Boutique & Tailoring"}
             ownerPayments={workspace.manager !== false}
           />
         </>

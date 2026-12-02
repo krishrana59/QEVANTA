@@ -107,6 +107,7 @@ export type CreateOrder = {
 };
 export type OrderChange =
   | { action: "next" | "ready"; details: Record<string, never> }
+  | { action: "delay"; details: { date: string; time: string | null; reason: string } }
   | { action: "promise"; details: { date: string; time: string | null } }
   | {
       action: "note";

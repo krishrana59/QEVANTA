@@ -26,6 +26,12 @@ Customers can receive confirmation, stitching, ready, collected and revised-date
 
 Apply `202612020001_owner_order_whatsapp_consent.sql` before deploying the updated frontend. Review `npx supabase db push --dry-run` before running `npx supabase db push` against the linked project. Keep the existing sandbox worker settings and template mappings. Old orders receive no backfill. From this migration onward a signed STOP is remembered even before the first order; historical opt-outs are respected wherever the previous database retained the phone fingerprint.
 
+### Owner-confirmed delays
+
+Open an active boutique order and choose **Mark as delayed**. Enter a revised date in the business timezone, optionally add a time and private reason. The new deadline must be later than the current one, including for same-day changes. Then choose **Confirm delay**. Qevanta records the revised estimate and routes one eligible WhatsApp update through the existing consent and delivery checks. The template uses the previous and revised dates. The reason stays in the internal order notes. Passing a deadline shows **Overdue** while work is pending and does not enqueue a boutique delay message.
+
+Apply `202612020002_mark_boutique_order_delayed.sql` before releasing the frontend. Keep the outbound worker in sandbox for acceptance testing.
+
 ## Customer order access and WhatsApp consent
 
 1. On the existing linked Supabase project run `npx supabase db push --dry-run`, review every pending migration, then `npx supabase db push`. The customer change is `202612010004_customer_whatsapp_verification.sql`. Keep the private schema outside the Data API. Confirm Email, the Email provider, the existing SMTP delivery configuration and the six-digit email template (`{{ .Token }}`) must be enabled. Allow customer signups.
@@ -67,9 +73,9 @@ Each row starts with three positional body parameters in this order — the reco
 | Entered a working stage named Stitching or Stitching Started | `boutique_stitching_started` | 4. Expected delivery date at that transition |
 | Entered the ready stage | `boutique_order_ready` | None |
 | Entered the completion stage named Collected | `boutique_order_collected` | None |
-| Owner moved the promised date later | `boutique_order_delayed` | 4. Previous delivery date, 5. Revised delivery date |
+| Owner confirmed a later deadline or saved a later calendar date | `boutique_order_delayed` | 4. Previous delivery date, 5. Revised delivery date |
 
-The worker uses the order's event snapshot and consecutive promise revisions. Cutting, jumping past stitching, an overdue scan, moving a date earlier, or changing only the time does not trigger a stitching or delay message. Missing required values block submission. Business opt-in, verified customer consent, duplicate protection and delivery tracking still apply.
+The worker uses the order's event snapshot and consecutive promise revisions. Cutting, jumping past stitching, and overdue scans do not trigger stitching or delay messages. An ordinary estimate change uses the delay template when the owner moves the calendar date later. Missing required values block submission. Business opt-in, verified customer consent, duplicate protection and delivery tracking still apply.
 
 Merge the following entries into the worker's `WA_TEMPLATES_JSON`, preserving mappings for other businesses and template profiles.
 

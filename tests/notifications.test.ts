@@ -251,7 +251,16 @@ test("boutique WhatsApp bodies match the submitted templates exactly", async () 
     const noSend=async()=>assert.fail("unexpected dispatch");
     assert.equal((await dispatch(item,{...config,NOTIFICATION_MODE:"sandbox"},noSend)).outcome,"sandbox");
     assert.equal((await dispatch({...item,boutique:{...dates,customer:" "}},config,noSend)).outcome,"failed");
-    if (event==="order_delayed") assert.equal((await dispatch({...item,boutique:{...dates,previous:null}},config,noSend)).outcome,"failed");
+    if (event==="order_delayed") {
+      assert.equal((await dispatch({...item,boutique:{...dates,previous:null}},config,noSend)).outcome,"failed");
+      const sameDay = {...item,boutique:{...dates,revised:dates.previous}};
+      const delivered = await dispatch(sameDay,config,async (_url,init)=>{
+        const parameters = JSON.parse(String(init?.body)).template.components[0].parameters;
+        assert.deepEqual(parameters.slice(-2).map((p: {text:string})=>p.text),[dates.previous,dates.previous]);
+        return Response.json({messages:[{id:"fixture-same-day"}]});
+      });
+      assert.equal(delivered.outcome,"accepted");
+    }
   }
 });
 

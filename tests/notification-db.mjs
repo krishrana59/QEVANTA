@@ -327,7 +327,7 @@ export function notificationTests({
     await configure(shopId);
     await configure(otherShop);
     const phone = "+919876540021";
-    const details = {name:"Walk-in",phone,category:"Boutique & Tailoring",description:"Suit",date:"2031-05-01",estimate:0,advance:0};
+    const details = {name:"Walk-in",phone,category:"Boutique & Tailoring",description:"Suit",date:"2031-05-01",time:"14:00",estimate:0,advance:0};
     const data = {...details,whatsapp_consent_source:"In person",whatsapp_consented_at:"2026-01-15T09:00:00+05:30"};
     const create = (shop,fields,actor=owner,key=randomUUID()) =>
       request(actor,"select public.create_service_order($1,$2,$3) value",[shop,key,fields]);
@@ -348,18 +348,22 @@ export function notificationTests({
     assert.equal(audit.rows[0].consented_at.toISOString(),"2026-01-15T03:30:00.000Z");
     await assert.rejects(request(null,"select public.service_order_detail(null,$1)",[order]),/permission/);
     await assert.rejects(request(operator,"select public.service_order_detail(null,$1)",[order]),/unavailable/i);
-    await create(shopId,details);
+    const noConsent=await create(shopId,details);
+    await request(owner,"select public.change_service_order($1,$2,$3,1,'delay',$4)",
+      [shopId,noConsent,randomUUID(),{date:"2031-05-06"}]);
+    assert.ok(!(await rows(shopId)).some(r=>r.order_id===noConsent));
     await create(otherShop,details);
     assert.equal((await rows(otherShop)).length,0);
     let revision=1;
     const change = (action,extra={}) => request(owner,"select public.change_service_order($1,$2,$3,$4,$5,$6)",
       [shopId,order,randomUUID(),revision++,action,extra]);
-    const deliver = async name => {
+    const deliver = async (name, dates) => {
       const leases=await claimAll();
       assert.equal(leases.length,1);
       const job=await prepare(leases[0]);
       assert.equal(job.template,"boutique."+name);
       assert.equal(job.phone,phone);
+      if (dates) assert.deepEqual([job.boutique.previous,job.boutique.revised],dates);
       const result=await dispatch(job,{NOTIFICATION_MODE:"sandbox"},async()=>assert.fail("Unexpected network call"));
       assert.equal(result.outcome,"sandbox");
       await finish(leases[0],result.outcome);
@@ -368,12 +372,29 @@ export function notificationTests({
     await change("next");
     await change("next");
     await deliver("stitching_started");
-    await change("promise",{date:"2031-05-02"});
-    await deliver("order_delayed");
+    const delaySql = "select public.change_service_order($1,$2,$3,$4,$5,$6) value";
+    const delayArgs = [shopId,order,randomUUID(),revision,"delay",{date:"2031-05-01",time:"16:15",reason:"Alteration needs a second fitting"}];
+    await assert.rejects(request(operator,delaySql,delayArgs),/access|role/i);
+    await assert.rejects(request(owner,delaySql,[otherShop,...delayArgs.slice(1)]),/unavailable/i);
+    for (const details of [{date:null},{date:"2031-05-01",time:"14:00"},{date:"2031-05-01",time:"13:59"},{date:"2031-04-30"},{date:"infinity"}])
+      await assert.rejects(request(owner,delaySql,[...delayArgs.slice(0,5),details]),/later/i);
+    await Promise.all([request(owner,delaySql,delayArgs),request(owner,delaySql,delayArgs)]);
+    revision++;
+    await assert.rejects(request(owner,delaySql,[shopId,order,randomUUID(),revision-1,"delay",delayArgs[5]]),/refresh/i);
+    const detail = await request(owner,"select public.service_order_detail($1,$2) value",[shopId,order]);
+    assert.equal(detail.promises.length,2);
+    assert.equal(detail.promised_time,"16:15:00");
+    assert.equal(detail.notes.filter(n=>n.visibility==="internal" && n.body==="Delay reason: Alteration needs a second fitting").length,1);
+    const delayEvents = await db().query("select event_type from queue_private.order_notification_outbox where order_id=$1 and event_type in ('order_delayed','expected_completion_changed')",[order]);
+    assert.deepEqual(delayEvents.rows,[{event_type:"order_delayed"}]);
+    await deliver("order_delayed",["2031-05-01","2031-05-01"]);
     await change("ready");
     await deliver("order_ready");
+    await change("delay",{date:"2031-05-02"});
+    await deliver("order_delayed",["2031-05-01","2031-05-02"]);
     await change("next");
     await deliver("order_collected");
+    await assert.rejects(request(owner,delaySql,[shopId,order,randomUUID(),revision,"delay",{date:"2031-05-03"}]),/unavailable/i);
     const detailSql = "select public.service_order_detail($1,$2) value";
     assert.equal((await request(owner,detailSql,[shopId,order])).owner_whatsapp_consent.source,"In person");
     assert.equal((await request(operator,detailSql,[shopId,order])).owner_whatsapp_consent,null);
@@ -390,6 +411,8 @@ export function notificationTests({
     const [lease]=await claimAll();
     const stop=()=>db().query("select public.notification_stop($1,'whatsapp',$2)",["stop-walkin",phone.slice(1)]);
     await stop(); await stop();
+    await request(owner,delaySql,[shopId,beforeStop,randomUUID(),1,"delay",{date:"2031-05-06"}]);
+    assert.equal((await rows(shopId)).filter(r=>r.order_id===beforeStop).length,1);
     assert.equal(await prepare(lease),null);
     assert.equal((await rows(shopId)).find(r=>r.order_id===beforeStop).status,"suppressed");
     await create(otherShop,data);
@@ -466,12 +489,21 @@ export function notificationTests({
     }
     assert.equal((await nextJob("order_created")).expected,"2020-01-01");
     await scan(shopId); // overdue by itself cannot supply a revised date
+    const overdue = await request(owner,"select public.service_order_detail($1,$2) value",[shopId,order]);
+    assert.equal(overdue.overdue,true);
+    assert.equal((await rows(shopId)).length,1);
+    await change("note",{visibility:"internal",body:"Overdue review"});
     await change("next"); // Cutting
     await change("promise",{date:"2020-01-01",time:"14:00"});
-    assert.equal((await rows(shopId)).length,1);
-    await change("promise",{date:"2031-01-10"});
+    await change("promise",{date:"2020-02-01"});
+    const automatic = await db().query("select event_type from queue_private.order_notification_outbox where order_id=$1 and event_type='order_delayed'",[order]);
+    assert.equal(automatic.rowCount,0);
+    assert.deepEqual((await rows(shopId)).filter(r=>r.status==="pending").map(r=>r.event_type),["expected_completion_changed"]);
+    const revised=await nextJob("order_delayed");
+    assert.deepEqual([revised.previous,revised.revised],["2020-01-01","2020-02-01"]);
+    await change("delay",{date:"2031-01-10"});
     const delayed=await nextJob("order_delayed");
-    assert.equal(delayed.previous,"2020-01-01");
+    assert.equal(delayed.previous,"2020-02-01");
     assert.equal(delayed.revised,"2031-01-10");
     await change("promise",{date:"2031-01-08"}); // earlier, not delayed
     await change("next"); // actual Stitching history entry
@@ -480,7 +512,7 @@ export function notificationTests({
     await nextJob("order_ready");
     await change("next");
     await nextJob("order_collected");
-    assert.equal((await rows(shopId)).length,5);
+    assert.equal((await rows(shopId)).length,6);
   });
   test("order events require consent and actual status changes; signed STOP replays are harmless", async () => {
     const s = await shop(),

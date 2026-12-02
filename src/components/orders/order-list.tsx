@@ -23,10 +23,12 @@ export function OrderList({
   shop,
   initialOrder = null,
   ownerPayments = false,
+  boutiqueOwner = false,
 }: {
   shop: string | null;
   initialOrder?: string | null;
   ownerPayments?: boolean;
+  boutiqueOwner?: boolean;
 }) {
   const [filters, setFilters] = useState(initial);
   const [selected, setSelected] = useState(initialOrder);
@@ -60,6 +62,7 @@ export function OrderList({
           key={selected}
           shop={shop}
           id={selected}
+          boutiqueOwner={boutiqueOwner}
           onChange={r.refresh}
         />
         {(!shop || ownerPayments) && (
