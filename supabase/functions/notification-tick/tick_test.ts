@@ -44,3 +44,63 @@ Deno.test("scheduled requests authenticate before admission and complete five sa
   assert.deepEqual(await (await tick(request(), env, rpc)).json(), {skipped:true});
   assert.equal(finished, 5);
 });
+
+Deno.test("live pilot validates configuration before claiming and sends only eligible leases", async () => {
+  const business = randomUUID(), phone = "+919000000000";
+  const secret = "fixture-only-test-key-of-at-least-32-characters";
+  const templates = {
+    "boutique.order_created": "order_confirmed", "boutique.stitching_started": "boutique_stitching_started",
+    "boutique.order_ready": "boutique_order_ready", "boutique.order_collected": "boutique_order_collected",
+    "boutique.order_delayed": "boutique_order_delayed",
+  };
+  const env = { NOTIFICATION_CRON_SECRET: secret, NOTIFICATION_MODE: "live", NOTIFICATION_LIVE_APPROVED: "true",
+    NOTIFICATION_LIVE_CHANNELS: "whatsapp", WA_PILOT_ACTIVATED_AT:"2031-01-01T00:00:00Z", WA_PILOT_BUSINESS_ID: business, WA_PILOT_RECIPIENT: phone,
+    WA_LANGUAGE: "en", WA_GRAPH_VERSION: "v25.0", WA_ACCESS_TOKEN: "fixture", WA_APP_SECRET: "fixture",
+    WA_VERIFY_TOKEN: "fixture", WA_PHONE_NUMBER_ID: "123", WA_TEMPLATES_JSON: JSON.stringify(templates) };
+  const stamp = String(Math.floor(Date.now()/1000));
+  const request = () => new Request("https://fixture.invalid", { method: "POST", headers: {
+    "x-qevanta-timestamp": stamp, "x-qevanta-signature": createHmac("sha256", secret).update("notification-tick:" + stamp).digest("hex"),
+  } });
+  for (const override of [{ WA_LANGUAGE: "en-US" }, { WA_ACCESS_TOKEN: " " }, { WA_TEMPLATES_JSON: "{}" },
+    { WA_TEMPLATES_JSON: "{" }, { WA_TEMPLATES_JSON: JSON.stringify({...templates, "boutique.order_created":"wrong"}) },
+    { WA_PILOT_RECIPIENT: "" }, { WA_PILOT_BUSINESS_ID: "*" }, { NOTIFICATION_LIVE_CHANNELS: "whatsapp,sms" },
+    { NOTIFICATION_LIVE_APPROVED: "false" }]) {
+    assert.equal((await tick(request(), {...env,...override}, async () => assert.fail("unexpected RPC"))).status, 503);
+  }
+  const ids = Array.from({length:5}, () => randomUUID());
+  const outcomes = new Map(), submissions: string[] = [];
+  let reserved = false;
+  const rpc: Rpc = async (name, args) => {
+    switch (name) {
+      case "reserve_notification_minute":
+        if (reserved) return false;
+        reserved = true; return true;
+      case "report_notification_worker": assert.deepEqual(args.live_channels, []); return;
+      case "scan_notifications": return;
+      case "claim_notifications": assert.equal(args.batch, 5); return ids.map(job => ({job, claim:randomUUID()}));
+      case "prepare_pilot_notification": {
+        const index = ids.indexOf(args.job as typeof ids[number]);
+        return {id:args.job, event_created_at:"2031-01-02T00:00:00Z", business_id:index === 1 ? randomUUID() : business, phone:index === 2 ? "+919000000001" : phone,
+          channel:"whatsapp", business:"Fixture", event:"boutique.order_ready", template:"boutique.order_ready",
+          reference:"SO-1", detail:"", subscription:null, boutique:{customer:"Customer",expected:null,previous:null,revised:null}};
+      }
+      case "finish_notification": outcomes.set(args.job,args); return;
+      default: assert.fail(name);
+    }
+  };
+  const send: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.to, phone);
+    const id = body.biz_opaque_callback_data;
+    submissions.push(id);
+    if (id === ids[3]) return new Response(null, {status:429, headers:{"Retry-After":"45"}});
+    if (id === ids[4]) throw new TypeError("lost acknowledgement");
+    return Response.json({messages:[{id:"fixture-ack"}]});
+  };
+  const replies = await Promise.all([tick(request(),env,rpc,send), tick(request(),env,rpc,send)]);
+  assert.deepEqual(await Promise.all(replies.map(r=>r.json())), [{claimed:5},{skipped:true}]);
+  assert.deepEqual(submissions.sort(), [ids[0],ids[3],ids[4]].sort());
+  assert.deepEqual(ids.map(id=>outcomes.get(id).outcome), ["accepted","sandbox","sandbox","retry","dead_letter"]);
+  assert.equal(outcomes.get(ids[0]).provider_ref,"fixture-ack");
+  assert.equal(outcomes.get(ids[3]).retry_seconds,45);
+});

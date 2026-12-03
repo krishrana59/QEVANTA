@@ -5,10 +5,12 @@ import type { AddressInfo } from "node:net";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { dispatch, type Job } from "../worker/providers";
-import { handle, runBatch } from "../worker/handlers";
+import { handle, runBatch, sendTestConfirmation } from "../worker/handlers";
 
 const job: Job = {
   id: randomUUID(),
+  business_id: randomUUID(),
+  event_created_at: "2031-06-02T00:00:00Z",
   channel: "whatsapp",
   phone: "+12025550123",
   subscription: null,
@@ -21,7 +23,10 @@ const job: Job = {
 const env = {
   NOTIFICATION_MODE: "live",
   NOTIFICATION_LIVE_APPROVED: "true",
-  NOTIFICATION_LIVE_CHANNELS: "sms,whatsapp,push",
+  NOTIFICATION_LIVE_CHANNELS: "whatsapp",
+  WA_PILOT_ACTIVATED_AT: "2031-06-01T00:00:00Z",
+  WA_PILOT_BUSINESS_ID: job.business_id!,
+  WA_PILOT_RECIPIENT: job.phone,
   NOTIFICATION_PUBLIC_URL: "https://example.test",
   WA_ACCESS_TOKEN: "fixture",
   WA_APP_SECRET: "secret",
@@ -29,7 +34,11 @@ const env = {
   WA_VERIFY_TOKEN: "verify",
   WA_GRAPH_VERSION: "v22.0",
   WA_LANGUAGE: "en_US",
-  WA_TEMPLATES_JSON: JSON.stringify({ [job.template]: "queue_called" }),
+  WA_TEMPLATES_JSON: JSON.stringify({
+    [job.template]: "queue_called", "boutique.order_created":"order_confirmed",
+    "boutique.stitching_started":"boutique_stitching_started", "boutique.order_ready":"boutique_order_ready",
+    "boutique.order_collected":"boutique_order_collected", "boutique.order_delayed":"boutique_order_delayed",
+  }),
 };
 test("Vercel callback preserves signed bytes and rejects oversized bodies", async () => {
   const keys = ["WA_VERIFY_TOKEN", "WA_PHONE_NUMBER_ID", "WA_APP_SECRET"] as const;
@@ -113,7 +122,7 @@ test("missing credentials and sandbox never make an external request", async () 
             async () => new Response(null, { status: 503 }),
           )
         ).outcome,
-        "retry",
+        "dead_letter",
       );
       assert.equal(
         (
@@ -190,7 +199,7 @@ test("Meta challenge, raw HMAC, sender scoping, delivery callbacks and STOP", as
 });
 test("retired channels cannot dispatch even with live approval", async () => {
   for (const channel of ["sms","push"] as const)
-    assert.equal((await dispatch({...job, channel}, env, async () => assert.fail("network call"))).outcome, "failed");
+    assert.equal((await dispatch({...job, channel}, {...env,NOTIFICATION_LIVE_CHANNELS:channel}, async () => assert.fail("network call"))).outcome, "failed");
 });
 test("scheduler requires a bearer secret and records sandbox dispositions", async () => {
   const names: string[] = [];
@@ -237,7 +246,7 @@ test("boutique WhatsApp bodies match the submitted templates exactly", async () 
   ] as const) {
     const template="boutique."+event;
     const item={...job,business:common[1],reference:common[2],event:template,template,boutique:dates};
-    const config={...env,WA_LANGUAGE:"en",WA_TEMPLATES_JSON:JSON.stringify({[template]:name})};
+    const config={...env,WA_LANGUAGE:"en",WA_TEMPLATES_JSON:env.WA_TEMPLATES_JSON};
     let sent=false;
     const result=await dispatch(item,config,async (_url,init)=>{
       const body=JSON.parse(String(init?.body));
@@ -284,4 +293,37 @@ test("customer pairing accepts only original signed text delivered to the config
   assert.deepEqual(calls,[]);
   assert.equal((await receive(env.WA_PHONE_NUMBER_ID,false,true)).status,204);
   assert.deepEqual(calls,["complete_whatsapp_verification"]);
+});
+
+test("standalone batches and the manual confirmation enforce the same pilot policy before submission", async () => {
+  const config = {...env, WA_TEST_PHONE:job.phone};
+  for (const manual of [false,true]) {
+    const run = (rpc: Parameters<typeof runBatch>[0], settings: typeof config, send: typeof fetch) =>
+      manual ? sendTestConfirmation(rpc, settings, job.id, send) : runBatch(rpc, settings, 5, send);
+    for (const change of [{WA_PILOT_BUSINESS_ID:""}, {WA_PILOT_RECIPIENT:""}, {WA_PILOT_ACTIVATED_AT:""},
+      {WA_PILOT_ACTIVATED_AT:"2031-02-30T00:00:00Z"}])
+      await assert.rejects(run(async()=>assert.fail("unexpected claim"), {...config,...change},
+        async()=>assert.fail("unexpected dispatch")), /pilot/i);
+    const cases = [
+      { fields:{business_id:randomUUID()}, allowed:false },
+      { fields:{phone:"+12025550124"}, allowed:false },
+      { fields:{event_created_at:undefined}, allowed:false },
+      { fields:{event_created_at:"2031-05-31T23:59:59Z"}, allowed:false },
+      { fields:{event_created_at:config.WA_PILOT_ACTIVATED_AT}, allowed:false },
+      { fields:{}, allowed:true },
+    ];
+    for (const {fields, allowed} of cases) {
+      let outcome, submissions = 0;
+      const rpc: Parameters<typeof runBatch>[0] = async (name,args) => {
+        if (name === "claim_whatsapp_confirmation" || name === "claim_notifications") return [{job:job.id,claim:randomUUID()}];
+        if (name === "prepare_pilot_notification") return {...job,event:"order_created",template:"standard.order_created",...fields};
+        if (name === "finish_notification") outcome = args.outcome;
+        return null;
+      };
+      await run(rpc, {...config, WA_TEMPLATES_JSON:JSON.stringify({...JSON.parse(config.WA_TEMPLATES_JSON),"standard.order_created":"order_received"})},
+        async()=>{ submissions++; return Response.json({messages:[{id:"fixture"}]}); });
+      assert.equal(submissions, allowed ? 1 : 0);
+      assert.equal(outcome, allowed ? "accepted" : "sandbox");
+    }
+  }
 });

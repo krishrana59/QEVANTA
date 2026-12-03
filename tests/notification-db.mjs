@@ -69,6 +69,27 @@ export function notificationTests({
     await db().query("update queue_private.notification_tick set started_at=started_at-interval '1 minute'");
     assert.equal((await db().query(stmt)).rows[0].admitted, true);
   });
+  test("pilot preparation binds the tenant and consumes a lease once", async () => {
+    const s = await shop(), customer = await person();
+    await configure(s.id);
+    await consent(customer, s.id);
+    await join(s, customer);
+    const delivery = (await rows(s.id))[0];
+    // Simulate a historical delivery becoming due again. Its source timestamp cannot move.
+    const original = (await db().query("select created_at from public.queue_events where id=$1", [delivery.event_key])).rows[0].created_at;
+    await db().query("update queue_private.notify_deliveries set status='retry', scheduled_at=now(), created_at=now(), attempts=1 where id=$1",[delivery.id]);
+    const lease = (await claimAll()).find(l => l.job === delivery.id);
+    const sql = "select public.prepare_pilot_notification($1,$2) as payload";
+    const args = [lease.job, lease.claim];
+    await assert.rejects(request(owner, sql, args), /permission denied/);
+    const prepared = await Promise.all([db().query(sql, args), db().query(sql, args)]);
+    const payloads = prepared.map(r => r.rows[0].payload).filter(Boolean);
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].business_id, s.id);
+    assert.equal(payloads[0].id, delivery.id);
+    assert.equal(Date.parse(payloads[0].event_created_at), original.getTime());
+    await finish(lease, "sandbox");
+  });
   test("verified channel consent, opt-out evidence, isolation and worker-only access", async () => {
     const s = await shop(),
       other = await shop(),
@@ -361,7 +382,12 @@ export function notificationTests({
     const deliver = async (name, dates) => {
       const leases=await claimAll();
       assert.equal(leases.length,1);
-      const job=await prepare(leases[0]);
+      const lease = leases[0];
+      const source = await db().query("select e.created_at from queue_private.notify_deliveries d join queue_private.order_notification_outbox e on e.id=d.outbox_id where d.id=$1",[lease.job]);
+      const prepared = await db().query("select public.prepare_pilot_notification($1,$2) as job",[lease.job,lease.claim]);
+      const job = prepared.rows[0].job;
+      assert.equal(job.business_id, shopId);
+      assert.equal(Date.parse(job.event_created_at), source.rows[0].created_at.getTime());
       assert.equal(job.template,"boutique."+name);
       assert.equal(job.phone,phone);
       if (dates) assert.deepEqual([job.boutique.previous,job.boutique.revised],dates);

@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const jobSchema = z.object({
   id: z.uuid(),
+  event_created_at: z.iso.datetime({ offset: true }).nullish(),
+  business_id: z.uuid().optional(),
   channel: z.enum(["sms", "whatsapp", "push"]),
   phone: z.e164(),
   subscription: z
@@ -73,6 +75,29 @@ const boutiqueTemplates: Record<string,string> = {
   "boutique.order_collected": "boutique_order_collected",
   "boutique.order_delayed": "boutique_order_delayed",
 };
+type Pilot = { businessId: string; phone: string; cutoff: number };
+
+export function livePilot(env: Env): Pilot | null {
+  const business = z.uuid().safeParse(env.WA_PILOT_BUSINESS_ID);
+  const phone = z.e164().safeParse(env.WA_PILOT_RECIPIENT);
+  const activation = z.iso.datetime({ precision: 0 }).safeParse(env.WA_PILOT_ACTIVATED_AT);
+  if (!activation.success || !business.success || !phone.success || !liveChannels(env).length ||
+      env.NOTIFICATION_LIVE_CHANNELS !== "whatsapp" ||
+      !/^v[1-9]\d*\.\d+$/.test(env.WA_GRAPH_VERSION ?? "") ||
+      !/^[1-9]\d*$/.test(env.WA_PHONE_NUMBER_ID ?? "") ||
+      !["en", "en_US", "en_GB"].includes(env.WA_LANGUAGE ?? "") ||
+      [env.WA_ACCESS_TOKEN, env.WA_APP_SECRET, env.WA_VERIFY_TOKEN].some(value => !value?.trim() || value !== value.trim()))
+    return null;
+
+  try {
+    const mappings = z.record(z.string(), z.string().regex(/^[a-z0-9_]+$/)).parse(JSON.parse(env.WA_TEMPLATES_JSON ?? ""));
+    if (Object.entries(boutiqueTemplates).some(([event, name]) => mappings[event] !== name)) return null;
+  } catch {
+    return null;
+  }
+  return { businessId: business.data.toLowerCase(), phone: phone.data, cutoff: Date.parse(activation.data) };
+}
+
 function parameters(job: Job): string[] | null {
   if (job.event.startsWith("boutique.")) {
     const data = job.boutique;
@@ -104,7 +129,8 @@ function httpError(status: number, code: unknown, after: string | null) {
     after && /^\d+$/.test(after)
       ? Number(after)
       : Math.ceil((Date.parse(after ?? "") - Date.now()) / 1000);
-  if (status === 429 || status >= 500)
+  if (status >= 500) return result("dead_letter", error + "; reconcile with provider");
+  if (status === 429)
     return result(
       "retry",
       error,
@@ -200,6 +226,12 @@ export async function dispatch(
   )
     return result("sandbox", "Recorded in sandbox");
   if (job.channel !== "whatsapp") return result("failed", "Channel disabled");
+  const pilot = livePilot(env);
+  if (!pilot) return result("failed", "Invalid WhatsApp pilot configuration");
+  if (job.business_id !== pilot.businessId || job.phone !== pilot.phone)
+    return result("sandbox", "Outside approved WhatsApp pilot");
+  if (!job.event_created_at || !(Date.parse(job.event_created_at) > pilot.cutoff))
+    return result("sandbox", "Event outside approved activation window");
   if (!Object.hasOwn(labels, job.event) && !Object.hasOwn(boutiqueTemplates,job.event))
     return result("failed", "Unrecognized notification event");
   try {
