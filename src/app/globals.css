@@ -1911,3 +1911,25 @@ input[type="checkbox"] {
 .theme-toggle-moon,
 :root[data-theme="light"] .theme-toggle-sun { display: none; }
 :root[data-theme="light"] .theme-toggle-moon { display: block; }
+
+.legal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+  padding-bottom: 1rem;
+}
+.legal-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: .875rem;
+  color: var(--muted);
+}
+.legal-page { max-width: 48rem; overflow-wrap: anywhere; }
+.legal-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.legal-page > h1 { font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.1; font-weight: 700; }
+.legal-page h2 { margin: 1.75rem 0 .5rem; font-size: 1.2rem; font-weight: 700; }
+.legal-page p, .legal-page li { margin-top: .65rem; line-height: 1.65; }
+.legal-page ul { list-style: disc; padding-inline-start: 1.3rem; }
+.legal-page ol { list-style: decimal; padding-inline-start: 1.3rem; }
+.legal-page a, .legal-footer a:hover { text-decoration: underline; text-underline-offset: .2em; }

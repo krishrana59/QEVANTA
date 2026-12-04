@@ -10,6 +10,7 @@ import { initializeTheme } from "@/lib/theme";
 import { Header, CustomerChrome, LandingThemeToggle } from "@/components/header";
 import { Brand } from "@/components/brand";
 import { Pwa } from "@/components/pwa";
+import { LegalLinks } from "@/components/legal-page";
 import { QueueSession } from "@/components/live/session";
 import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import Link from "next/link";
@@ -55,6 +56,7 @@ export default function RootLayout({
               <LandingThemeToggle />
               <Link href="/pricing/">Business plans</Link>
             </div>
+            <LegalLinks />
           </footer></CustomerChrome>
           <Pwa />
         </QueueSession>
