@@ -29,10 +29,11 @@ export function QueueSession({ children }: { children: ReactNode }) {
   return <Session.Provider value={session}>{children}</Session.Provider>;
 }
 export const useQueueSession = () => useContext(Session);
-export function PhoneAccess({ emailLogin = false, customer = false, registration = false }: {
+export function PhoneAccess({ emailLogin = false, customer = false, registration = false, existingAccountOnly = false }: {
   emailLogin?: boolean;
   customer?: boolean;
   registration?: boolean;
+  existingAccountOnly?: boolean;
 }) {
   const { user, ready } = useQueueSession();
   const linking = !customer && emailLogin && !!user?.is_anonymous;
@@ -80,7 +81,7 @@ export function PhoneAccess({ emailLogin = false, customer = false, registration
             ? await auth.updateUser({ email: email.trim() })
             : await auth.signInWithOtp({
               ...(emailLogin ? { email: email.trim() } : { phone }),
-              options: { captchaToken },
+              options: { captchaToken, ...(existingAccountOnly ? { shouldCreateUser: false } : {}) },
             });
       if (result.error) {
         if (emailLogin && result.error.status === 429) {

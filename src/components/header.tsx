@@ -18,7 +18,7 @@ export function DemoBadge() {
 }
 export function CustomerChrome({ children }: { children: ReactNode }) {
   const path = usePathname();
-  return path === "/owner" || path.startsWith("/owner/") ? null : children;
+  return ["/owner", "/admin"].some(root => path === root || path.startsWith(root + "/")) ? null : children;
 }
 export function LandingThemeToggle() {
   return usePathname() === "/" ? <ThemeToggle /> : null;

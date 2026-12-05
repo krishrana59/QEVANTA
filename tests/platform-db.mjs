@@ -302,6 +302,7 @@ export function platformTests({
     const ticket = await join(s, customer);
     const hidden = await call(owner, "save_queue_service($1,null,'Hidden',10,100,false)", [s.id]);
     const adminDb = db();
+    await adminDb.query("update auth.users set email='suspension@example.test',email_confirmed_at=now() where id=$1",[admin]);
     await adminDb.query("insert into queue_private.platform_admins values($1)", [admin]);
     const suspend = value => call(admin, "set_suspension($1,$2,'Security test')", [s.id,value]);
     const direct = (actor, table, filter, id) => request(actor,
@@ -356,6 +357,7 @@ export function platformTests({
       ]),
       /permission denied/,
     );
+    await db().query("update auth.users set email='legacy-admin@example.test',email_confirmed_at=now() where id=$1",[admin]);
     await db().query("insert into queue_private.platform_admins values($1)", [
       admin,
     ]);
@@ -432,5 +434,118 @@ export function platformTests({
     assert.equal(data.served, 1);
     assert.equal(data.visits, 1);
     assert.ok(data.duration !== null);
+  });
+  test("admin management enforces audited, concurrent changes and fresh WhatsApp resume cutoffs", async () => {
+    const boutique=await call(owner,"onboard_business($1,$2)",[randomUUID(),enrollment]);
+    const admin=await person(), second=await person();
+    await db().query("update auth.users set email=id::text||'@example.test',email_confirmed_at=now(),phone=null where id=any($1::uuid[])",[[admin,second]]);
+    await db().query("insert into queue_private.platform_admins values($1),($2)",[admin,second]);
+    await db().query(`insert into queue_private.whatsapp_pilots(business_id,paused,automatic_enrollment,live_event_floor,daily_attempt_limit,monthly_reservation_limit_paise)
+      values($1,false,true,now()-interval '1 day',100,50000)`,[boutique]);
+    await call(owner,"configure_notifications($1,array['whatsapp'],10,2,15,'standard')",[boutique]);
+    const read=(actor,view,term="",action="")=>call(actor,"platform_admin_manage_read($1,$2,$3,$4,0)",[view,boutique,term,action]);
+    const change=(actor,operation,expected,changes={},reason="Admin fixture reason")=>
+      call(actor,"platform_admin_change($1,$2,$3,$4,$5)",[boutique,operation,expected,changes,reason]);
+    const policy=async ()=>(await read(admin,"whatsapp")).policy;
+    for(const actor of [null,owner,guest]){
+      for(const view of ["business","whatsapp","audit"])await assert.rejects(read(actor,view),/permission denied|administrator/);
+      await assert.rejects(change(actor,"pause",{}),/permission denied|administrator/);
+    }
+    const details=await read(admin,"business");
+    assert.equal(details.owner_name,"Anita");
+    assert.equal(details.owner_email,"owner@example.test");
+    assert.equal(details.business_phone,"9999999999");
+    await assert.rejects(change(admin,"disable",await policy(),{}," "),/reason/);
+    const original=await policy();
+    const concurrent=await Promise.allSettled([
+      change(admin,"limits",original,{daily_limit:120,monthly_limit_paise:51000}),
+      change(second,"limits",original,{daily_limit:130,monthly_limit_paise:52000}),
+    ]);
+    assert.equal(concurrent.filter(result=>result.status==="fulfilled").length,1);
+    assert.match(concurrent.find(result=>result.status==="rejected").reason.message,/changed/);
+    assert.equal((await read(admin,"audit","Thread Studio","limits")).rows.length,1);
+    await change(admin,"enrollment",await policy(),{enabled:false});
+    assert.equal((await policy()).automatic_enrollment,false);
+    await change(admin,"enrollment",await policy(),{enabled:true});
+    await change(admin,"disable",await policy());
+    assert.equal((await policy()).enabled,false);
+    assert.equal((await policy()).paused,true);
+    assert.equal((await policy()).automatic_enrollment,false);
+    await assert.rejects(change(admin,"resume",await policy()),/Resume requires/);
+    await change(admin,"enable",await policy());
+    assert.equal((await policy()).paused,true);
+    await change(admin,"enrollment",await policy(),{enabled:true});
+    const order=()=>call(owner,"create_service_order($1,$2,$3)",[boutique,randomUUID(),
+      {name:"Fixture customer",phone:"+919000000013",category:"Boutique & Tailoring",description:"Dress",date:"2031-05-01",estimate:100,advance:0,whatsapp_consent:true}]);
+    const old=await order();
+    const disabledFloor=(await policy()).event_floor;
+    await change(admin,"resume",await policy());
+    assert.ok(Date.parse((await policy()).event_floor)>=Date.parse(disabledFloor));
+    const fresh=await order();
+    const prepare=async id=>{
+      const job=(await db().query("select id from queue_private.notify_deliveries where order_id=$1",[id])).rows[0].id;
+      const lease=(await db().query("select * from public.claim_notifications(50)")).rows.find(row=>row.job===job)
+        ?? (await db().query("select id as job,lease as claim from queue_private.notify_deliveries where id=$1 and status='claimed'",[job])).rows[0];
+      return (await db().query("select public.prepare_boutique_pilot_notification($1,$2,$3,now()-interval '1 day') as value",
+        [lease.job,lease.claim,boutique])).rows[0].value;
+    };
+    assert.equal(await prepare(old),null);
+    assert.equal((await prepare(fresh)).pilot_authorized,true);
+    await change(admin,"pause",await policy());
+    await change(admin,"suspend",{suspended:false});
+    await assert.rejects(order(),/access|suspended/);
+    await assert.rejects(change(admin,"resume",await policy()),/Resume requires/);
+    await change(admin,"reactivate",{suspended:true});
+    assert.equal((await policy()).paused,true);
+    assert.ok(await order());
+    const entries=await read(admin,"audit","Admin fixture reason");
+    assert.equal(entries.total,10);
+    const resume=entries.rows.find(row=>row.action==="resume");
+    assert.equal(resume.actor,admin);
+    assert.equal(resume.previous.paused,true);
+    assert.equal(resume.current_value.paused,false);
+    assert.equal(resume.reason,"Admin fixture reason");
+    assert.ok(Date.parse(resume.recorded_at));
+    for (const statement of ["select * from", "delete from", "update"]){
+      const sql=statement==="update" ? "update queue_private.admin_change_log set reason='forged'" : statement+" queue_private.admin_change_log";
+      await assert.rejects(request(admin,sql),/permission denied/);
+    }
+  });
+  test("super admin read model requires a confirmed allowlisted account and returns scoped summaries", async () => {
+    const s = await shop(), admin = await person(), unconfirmed = await person();
+    const repair = await orderShop();
+    await db().query("update auth.users set email=$2,email_confirmed_at=now(),phone=null,phone_confirmed_at=null where id=$1",
+      [admin, "platform-admin@example.test"]);
+    await db().query("insert into queue_private.platform_admins values($1),($2)", [admin, unconfirmed]);
+    const read = (actor, section, term = "", page = 0, id = null) =>
+      call(actor, "platform_admin_read($1,$2,$3,$4)", [section, term, page, id]);
+    for (const actor of [null, owner, guest, unconfirmed])
+      for (const section of ["access", "overview", "businesses", "business", "health", "whatsapp", "billing"])
+        await assert.rejects(read(actor, section, "", 0, s.id), /administrator|permission denied/i);
+    const access = (await db().query(`select
+      has_function_privilege('service_role','public.platform_admin_read(text,text,integer,uuid,text,text)','execute') as service,
+      has_table_privilege('authenticated','queue_private.admin_registrations','select') as direct_view`)).rows[0];
+    assert.deepEqual(access, {service:false,direct_view:false});
+    assert.equal(await read(admin, "access"), true);
+    assert.equal((await read(admin, "overview")).trend.length, 14);
+    assert.equal((await read(admin, "business", "", 0, repair.id)).category, "Appliance Repair");
+    const detail = await read(admin, "business", "", 0, s.id);
+    assert.deepEqual(Object.keys(detail).sort(), ["active_orders","active_tokens","category","name","observed_at","orders","registered_at","suspended","tokens"]);
+    const directory = await read(admin, "businesses", detail.name);
+    assert.ok(directory.rows.some(b => b.id === s.id));
+    const empty=await read(admin, "businesses", "no match " + randomUUID());
+    assert.equal(empty.total,0);
+    assert.deepEqual(empty.rows,[]);
+    const filter=(category,status)=>call(admin,"platform_admin_read('businesses','',0,null,$1,$2)",[category,status]);
+    assert.ok((await filter("Appliance Repair","active")).rows.some(row=>row.id===repair.id));
+    assert.ok(!(await filter("Appliance Repair","suspended")).rows.some(row=>row.id===repair.id));
+    assert.deepEqual((await read(admin, "businesses", "", 10000)).rows, []);
+    await assert.rejects(read(admin, "businesses", "", -1), /Invalid directory/);
+    assert.equal((await read(admin, "health")).scheduler.state, "unavailable");
+    assert.ok((await read(admin, "billing")).rows.every(b => !("phone" in b)));
+    assert.ok((await read(admin, "whatsapp")).errors.every(e => !("last_error" in e) && !("reference" in e)));
+    await db().query("delete from queue_private.platform_admins where user_id=$1", [admin]);
+    await assert.rejects(read(admin, "overview"), /administrator/i);
+    await assert.rejects(read(owner, "business", "", 0, s.id), /administrator/i);
   });
 }

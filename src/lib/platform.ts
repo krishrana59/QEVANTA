@@ -57,6 +57,9 @@ export type PlatformArgs = {
   accept_staff: { invitation: string };
   remove_staff: { shop: string; member: string };
   platform_overview: { page_no: number };
+  platform_admin_read: { section: string; search_term?: string; page_no?: number; shop?: string | null; category_filter?: string; status_filter?: string };
+  platform_admin_manage_read: { view_name: string; shop?: string | null; search_term?: string; action_filter?: string; page_no?: number };
+  platform_admin_change: { shop: string; operation: string; expected: Record<string, unknown>; changes: Record<string, unknown>; reason: string };
   set_suspension: { shop: string; disabled: boolean; reason: string };
 };
 const role = z.enum(["owner", "operator", "analyst"]);

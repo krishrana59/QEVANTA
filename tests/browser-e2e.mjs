@@ -10,7 +10,9 @@ import { createRequire } from "node:module";
 import Embedded from "embedded-postgres";
 import { chromium } from "playwright-core";
 const require = createRequire(import.meta.url);
-const productionNavigation = process.argv.includes("--production-navigation");
+const productionAdmin = process.argv.includes("--production-admin");
+const productionNavigation = productionAdmin || process.argv.includes("--production-navigation");
+const adminPreview = process.argv.includes("--admin-preview");
 const productionSite = "https://www.qevanta.in";
 const productionSupabase = "https://xwaomlggrhfsvqjfldlt.supabase.co";
 const postgrest = process.env.POSTGREST_BIN || "postgrest";
@@ -70,6 +72,13 @@ function localRequest(url, options = {}) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
+  if (adminPreview) {
+    const html = await fs.readFile("out/admin/index.html", "utf8");
+    const assets = [...html.matchAll(/<script[^>]+src="(\/_next\/static\/[^"]+\.js)"/g)];
+    const js = (await Promise.all(assets.map(([,asset]) => fs.readFile(path.join("out",asset),"utf8")))).join("");
+    assert.ok(js.includes("http://127.0.0.1:45822") && js.includes("local-fixture") && !js.includes(productionSupabase),
+      "Build with the isolated local Supabase URL and fixture key before starting the admin preview.");
+  }
   const buyer = crypto.randomUUID();
   const pw = crypto.randomUUID(),
     secret = crypto.randomBytes(36).toString("hex"),
@@ -276,8 +285,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           { method: req.method, headers, body: body || undefined },
         );
         const text = await response.text();
-        if (response.status >= 400)
-          errors.push("RPC returned " + response.status);
+        if (response.status >= 400 && !(
+          (response.status === 401 || response.status === 403) && req.url === "/rest/v1/rpc/platform_admin_read"))
+          errors.push("RPC returned " + response.status + " for " + req.url);
         res
           .writeHead(response.status, {
             ...cors,
@@ -316,10 +326,26 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       } catch {}
       await wait(250);
     }
+    if (adminPreview) {
+      await pg.query("insert into queue_private.platform_admins values ($1)", [buyer]);
+      const [boutique,alterations]=await seedAdminPreview(pg,ownerSession);
+      await seedAdminHistory(pg,buyer,boutique,alterations);
+      console.log("Local admin preview: " + base + "/admin/ (buyer@example.test, fixture code 123456)");
+      await new Promise(resolve => {
+        process.once("SIGINT", resolve);
+        process.once("SIGTERM", resolve);
+      });
+      return;
+    }
     browser = await chromium.launch({
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       headless: true,
     });
+    if (productionAdmin || process.argv.includes("--super-admin")) {
+      await checkAdmin(browser, productionAdmin ? productionSite : base, pg, ownerSession, buyerSession, buyer);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (productionNavigation || process.argv.includes("--whatsapp-pilot")) {
       async function rpc(name, args) {
         const response = await localRequest("http://127.0.0.1:45822/rest/v1/rpc/"+name,{
@@ -872,6 +898,229 @@ async function checkAutomaticPilot(browser,base,pg,ownerSession,shop) {
   console.log("Verified automatic consent enrollment, boutique controls, and delivery and budget alerts.");
 }
 
+async function seedAdminPreview(pg, ownerSession) {
+  const shops = [
+    ["Threadline Boutique","Boutique & Tailoring",13], ["Marigold Alterations","Boutique & Tailoring",12],
+    ["Studio Eight Salon","Salon",1], ["Northside Barber Co.","Barber",2],
+    ["Maple Family Clinic","Clinic",5], ["Wheelhouse Repair","Bike & Motorcycle Repair",6],
+    ["Bright Home Appliance","Appliance Repair",8], ["The Lunch Counter","Restaurant",10],
+    ["Copper Leaf Salon","Salon",11], ["Little Loom Studio","Boutique & Tailoring",13],
+  ];
+  const ids = [];
+  for (const [name,category,days] of shops) {
+    const seed=await localRequest("http://127.0.0.1:45822/rest/v1/rpc/onboard_business",{
+      method:"POST",headers:{Authorization:"Bearer "+ownerSession.access_token,"Content-Type":"application/json"},
+      body:JSON.stringify({request_key:crypto.randomUUID(),details:{
+        owner_name:"Fixture Owner",name,address:"Market Road",category,contact:"9876543210",
+        service:"Standard visit",minutes:25,opens:"09:00",closes:"19:00",
+      }}),
+    });
+    const body=await seed.text();
+    assert.ok(seed.ok,body);
+    const id=JSON.parse(body);
+    ids.push(id);
+    await pg.query("update queue_private.platform_audit set at=now()-make_interval(days=>$2) where business_id=$1 and kind='onboarded'",[id,days]);
+    await pg.query("update public.queue_events set created_at=now()-make_interval(days=>$2) where business_id=$1 and kind='registered'",[id,days]);
+  }
+
+  for (const [i,id] of ids.slice(0,2).entries()) {
+    await pg.query("update queue_private.subscriptions set plan='business' where business_id=$1",[id]);
+    await pg.query(`insert into queue_private.notify_settings (business_id,channels) values ($1,array['whatsapp']::queue_private.notify_channel[])
+      on conflict (business_id) do update set channels=excluded.channels`,[id]);
+    await pg.query(`insert into queue_private.whatsapp_pilots
+      (business_id,paused,automatic_enrollment,worker_mode,worker_checked_at,live_event_floor,daily_attempt_limit,monthly_reservation_limit_paise,attempt_reservation_paise)
+      values ($1,false,true,'sandbox',now(),now()-interval '14 days',100,50000,15)`,[id]);
+    await pg.query(`insert into queue_private.whatsapp_pilot_usage (business_id,local_day,attempts,reserved_paise,limited)
+      select $1,(now() at time zone 'Asia/Kolkata')::date-g,
+        case when g=0 then $2::int else 23+(g*11)%37 end,
+        (case when g=0 then $2::int else 23+(g*11)%37 end)*15,case when g=0 then $3::int else 0 end
+      from generate_series(0,$4::int) g`,[id,i===0?48:26,i===0?2:0,shops[i][2]]);
+    await pg.query(`with created as (
+      insert into queue_private.service_orders
+       (business_id,customer_name,customer_phone,customer_fingerprint,description,workflow_id,created_at,completed_at,
+        promised_date,timezone,due_at,estimate_paise,advance_paise)
+      select $1,'Fixture customer','+919000000001',queue_private.phone_fingerprint('919000000001'),'Garment alteration',
+       queue_private.order_workflow($1,'Boutique & Tailoring'),now()-make_interval(days=>(g*17+g/9)%($3::int+1)),
+       case when g%4<>0 then now() end,current_date+7,'Asia/Kolkata',now()+interval '7 days',180000,50000
+      from generate_series(1,$2::int) g returning *
+    ) select count(*) from created`,[id,i===0?108:72,shops[i][2]]);
+    await pg.query(`insert into queue_private.notify_contacts(business_id,fingerprint,phone)
+      values($1,queue_private.phone_fingerprint('919000000001'),'+919000000001') on conflict do nothing`,[id]);
+    await pg.query(`with sample as (
+      select o.*,row_number() over(order by o.order_no) as ix from queue_private.service_orders o where o.business_id=$1
+    ), delivery as (
+      select sample.*,case when ix%15=0 then 'failed' when ix%16=0 then 'pending'
+       when ix%13=0 then 'suppressed' else 'delivered' end as disposition,
+       case when ix%4=0 then now() else created_at end as message_time from sample
+    )
+    insert into queue_private.notify_deliveries(business_id,fingerprint,order_id,event_type,event_key,channel,template,reference,
+      created_at,scheduled_at,attempts,status,sent_at,delivered_at,failed_at,last_error)
+    select business_id,customer_fingerprint,id,'order_created',1,'whatsapp','boutique.order_created','SO-'||order_no,
+      message_time,message_time,(disposition in ('failed','delivered'))::int,disposition,
+      case when disposition='delivered' then message_time end,case when disposition='delivered' then message_time end,
+      case when disposition='failed' then message_time end,case when disposition='failed' then 'Provider code 131026' end
+    from delivery`,[id]);
+  }
+
+  const customer = (await pg.query("select id from auth.users where phone is not null limit 1")).rows[0].id;
+  const verification = (await pg.query(`insert into queue_private.customer_verifications(fingerprint)
+    values(queue_private.phone_fingerprint('919000000002')) returning id`)).rows[0].id;
+  for(const [i,id] of ids.slice(2,5).entries()) {
+    await pg.query(`insert into public.queue_tokens(business_id,customer_id,verification_id,request_id,number,service_id,service_name,minutes,status,created_at,ended_at,contact_fingerprint)
+      select $1,$2,$3,gen_random_uuid(),g,s.id,s.name,s.minutes,'completed',visit.at,visit.at+interval '25 minutes',
+       queue_private.phone_fingerprint('919000000002')
+      from generate_series(1,60) g cross join lateral (select * from public.services where business_id=$1 limit 1) s
+      cross join lateral (select now()-make_interval(days=>(g*11+g/4)%($4::int+1),mins=>g*3) as at) visit`,[id,customer,verification,shops[i+2][2]]);
+  }
+  await pg.query("update queue_private.subscriptions set suspended=true where business_id=$1",[ids.at(-1)]);
+  await pg.query("select public.report_notification_worker(array[]::text[])");
+  return ids;
+}
+
+async function seedAdminHistory(pg,actor,boutique,alterations) {
+  // Only the explicitly loopback-only preview calls this fixture.
+  await pg.query("begin");
+  try {
+    await pg.query("select set_config('request.jwt.claims',$1,true)",[JSON.stringify({sub:actor})]);
+    const change=async (shop,action,details,reason)=>{
+      const {rows}=await pg.query("select public.platform_admin_manage_read('whatsapp',$1)->'policy' as policy",[shop]);
+      await pg.query("select public.platform_admin_change($1,$2,$3,$4,$5)",[shop,action,rows[0].policy,details,reason]);
+    };
+    await change(boutique,"limits",{daily_limit:110,monthly_limit_paise:50000},"Allow for the weekend order schedule");
+    await change(alterations,"pause",{},"Validate the sender settings before resuming");
+    await change(alterations,"resume",{},"Sender checks completed");
+    await pg.query("commit");
+  } catch(error) {
+    await pg.query("rollback");
+    throw error;
+  }
+}
+
+async function checkAdmin(browser,base,pg,ownerSession,adminSession,adminId) {
+  await seedAdminPreview(pg,ownerSession);
+  await pg.query("insert into queue_private.platform_admins values ($1)",[adminId]);
+  const owner=await localContext(browser,{viewport:{width:1440,height:900}});
+  const admin=await localContext(browser,{viewport:{width:1440,height:900}});
+  const mobile=await localContext(browser,{viewport:{width:390,height:844}});
+  const storageKey = productionAdmin ? "sb-xwaomlggrhfsvqjfldlt-auth-token" : "sb-127-auth-token";
+  try {
+    await owner.addInitScript(({key,session}) => localStorage.setItem(key,JSON.stringify(session)),{key:storageKey,session:ownerSession});
+    const denied=await owner.newPage();
+    await denied.goto(base+"/admin/");
+    await denied.getByRole("alert").getByText("Platform administrator access is required.").waitFor();
+    assert.equal(await denied.getByRole("navigation",{name:"Admin sections"}).count(),0);
+
+    const desktop=await admin.newPage();
+    await desktop.goto(base+"/admin/");
+    const request=desktop.waitForRequest(r=>r.url().endsWith("/auth/v1/otp"));
+    await desktop.getByLabel("Business email").fill("buyer@example.test");
+    await desktop.getByRole("button",{name:"Request email code",exact:true}).click();
+    assert.equal((await request).postDataJSON().create_user,false);
+    await desktop.getByLabel("Email code for buyer@example.test").fill("123456");
+    await desktop.getByRole("button",{name:"Verify OTP",exact:true}).click();
+    await desktop.getByRole("heading",{name:"Overview",exact:true}).waitFor();
+    await desktop.getByRole("heading",{name:"Registrations and activity"}).waitFor();
+    await desktop.reload();
+    await desktop.getByRole("heading",{name:"Registrations and activity"}).waitFor();
+    const nav=desktop.getByRole("navigation",{name:"Admin sections"});
+    assert.deepEqual((await nav.getByRole("button").allTextContents()).map(s=>s.trim()),["Overview","Businesses","WhatsApp","System Health","Billing","Audit Logs"]);
+    await desktop.getByRole("button",{name:"Collapse sidebar"}).click();
+    await nav.waitFor({state:"hidden"});
+    await desktop.getByRole("button",{name:"Expand sidebar"}).click();
+    await nav.getByRole("button",{name:"Businesses"}).click();
+    await desktop.getByLabel("Business name").fill("Threadline");
+    await desktop.getByLabel("Category",{exact:true}).selectOption("Boutique & Tailoring");
+    await desktop.getByLabel("Status",{exact:true}).selectOption("active");
+    await desktop.getByRole("button",{name:"Search",exact:true}).click();
+    await desktop.getByRole("button",{name:"Threadline Boutique"}).click();
+    await desktop.getByRole("heading",{name:"Threadline Boutique"}).waitFor();
+    await desktop.getByText("owner@example.test",{exact:true}).waitFor();
+    const confirm=async reason=>{
+      await desktop.getByRole("textbox",{name:"Reason",exact:true}).fill(reason);
+      await desktop.getByRole("button",{name:"Confirm change",exact:true}).click();
+    };
+    await desktop.getByRole("button",{name:"Suspend business",exact:true}).click();
+    assert.equal(await desktop.getByRole("textbox",{name:"Reason",exact:true}).evaluate(el=>el.validity.valueMissing),true);
+    await confirm("Fixture suspension review");
+    await desktop.getByRole("button",{name:"Reactivate business",exact:true}).click();
+    await confirm("Fixture tenant restored");
+    await desktop.getByRole("button",{name:"Suspend business",exact:true}).waitFor();
+    await desktop.getByRole("button",{name:"Back to directory"}).click();
+    await nav.getByRole("button",{name:"WhatsApp",exact:true}).click();
+    await desktop.getByRole("heading",{name:"Recent delivery errors"}).waitFor();
+    await desktop.getByRole("progressbar",{name:"Threadline Boutique monthly reservation"}).waitFor();
+    assert.equal(await desktop.getByText("Delivery success rate",{exact:true}).count(),2);
+    const unconfigured=desktop.getByRole("row").filter({has:desktop.getByRole("rowheader",{name:"Studio Eight Salon",exact:true})});
+    await unconfigured.getByText("WhatsApp not configured",{exact:true}).waitFor();
+    assert.equal(await unconfigured.getByRole("button").count(),0);
+    assert.equal(await desktop.getByRole("button",{name:/^Manage WhatsApp for/}).count(),2);
+    const manage=desktop.getByRole("button",{name:"Manage WhatsApp for Threadline Boutique"});
+    assert.equal((await manage.innerText()).trim(),"Manage");
+    await manage.click();
+    await desktop.getByRole("button",{name:"Edit limits"}).click();
+    await desktop.getByLabel("Daily attempt limit",{exact:true}).fill("120");
+    await desktop.getByLabel("Monthly reservation ceiling (INR)",{exact:true}).fill("550");
+    await confirm("Fixture limit adjustment");
+    await desktop.getByRole("progressbar",{name:"Monthly reservation",exact:true})
+      .and(desktop.locator('progress[max="55000"]')).waitFor();
+    assert.equal(await desktop.getByRole("progressbar",{name:"Daily attempts",exact:true}).getAttribute("max"),"120");
+    await desktop.getByRole("button",{name:"Disable automatic enrollment",exact:true}).click();
+    await confirm("Fixture enrollment disabled");
+    await desktop.getByRole("button",{name:"Enable automatic enrollment",exact:true}).click();
+    await confirm("Fixture enrollment enabled");
+    await desktop.getByRole("button",{name:"Disable WhatsApp",exact:true}).click();
+    await confirm("Fixture WhatsApp disabled");
+    const resume=desktop.getByRole("button",{name:"Resume delivery",exact:true});
+    await resume.waitFor();
+    assert.equal(await resume.isDisabled(),true);
+    await desktop.getByRole("button",{name:"Enable WhatsApp",exact:true}).click();
+    await confirm("Fixture WhatsApp enabled");
+    await desktop.getByRole("button",{name:"Resume delivery",exact:true}).click();
+    await confirm("Fixture review complete");
+    await desktop.getByRole("button",{name:"Emergency pause",exact:true}).click();
+    await confirm("Fixture emergency pause");
+    await desktop.getByRole("button",{name:"Resume delivery",exact:true}).waitFor();
+    await nav.getByRole("button",{name:"Audit Logs"}).click();
+    await desktop.getByText("Fixture emergency pause",{exact:true}).waitFor();
+    for (const reason of ["Fixture enrollment disabled","Fixture enrollment enabled","Fixture WhatsApp disabled","Fixture WhatsApp enabled","Fixture review complete"])
+      await desktop.getByText(reason,{exact:true}).waitFor();
+    await desktop.getByLabel("Action",{exact:true}).selectOption("limits");
+    await desktop.getByText("Fixture limit adjustment",{exact:true}).waitFor();
+    assert.equal(await desktop.getByText("Fixture emergency pause",{exact:true}).count(),0);
+    await nav.getByRole("button",{name:"Billing",exact:true}).click();
+    await desktop.getByText(/Meta balance and actual charges are unavailable/).waitFor();
+    await desktop.getByRole("term").filter({hasText:/^Estimated today$/}).waitFor();
+    await desktop.getByText("Last updated",{exact:false}).waitFor();
+    await desktop.getByRole("button",{name:"Light mode"}).click();
+    assert.equal(await desktop.locator("html").getAttribute("data-theme"),"light");
+    await desktop.getByRole("button",{name:"Sign out",exact:true}).click();
+    await desktop.getByRole("button",{name:"Request email code",exact:true}).waitFor();
+
+    await mobile.addInitScript(({key,session}) => localStorage.setItem(key,JSON.stringify(session)),{key:storageKey,session:adminSession});
+    const phone=await mobile.newPage();
+    await phone.goto(base+"/admin/");
+    await phone.getByRole("heading",{name:"Overview",exact:true}).waitFor();
+    if (!productionAdmin) await phone.getByText(/Local preview · fixture data only/).waitFor();
+    else assert.equal(await phone.getByText(/Local preview · fixture data only/).count(),0);
+    await phone.getByRole("button",{name:"Open navigation"}).click();
+    await phone.getByRole("button",{name:"System Health",exact:true}).click();
+    await phone.getByText("Last successful cron dispatch",{exact:true}).waitFor();
+    await phone.getByRole("heading",{name:"Infrastructure quotas"}).waitFor();
+    await phone.getByRole("button",{name:"Open navigation"}).waitFor();
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    await phone.setViewportSize({width:768,height:1024});
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    await phone.getByRole("button",{name:"Open navigation"}).click();
+    await phone.getByRole("button",{name:"Audit Logs",exact:true}).click();
+    await phone.getByText("Fixture emergency pause",{exact:true}).waitFor();
+    assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+  } finally {
+    await Promise.all([owner.close(),admin.close(),mobile.close()]);
+    await pg.query("delete from queue_private.platform_admins where user_id=$1",[adminId]);
+  }
+  console.log("Verified admin access, OTP, business and WhatsApp controls, and audit logs on desktop and mobile.");
+}
+
 async function checkLanding(browser, base) {
   const context = await localContext(browser, { reducedMotion: "no-preference", colorScheme: "light" });
   try {
@@ -1171,16 +1420,11 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await mobile.getByText(/Haircut · cancelled/).waitFor();
   assert.deepEqual(otpCalls,[]);
   await guestContext.close();
-  await pg.query("insert into queue_private.platform_admins values ($1)", [
-    adminId,
-  ]);
-  await customerPage.goto(base + "/admin/");
-  await customerPage.getByRole("heading", { name: "Platform usage" }).waitFor();
   assert.equal(
     (await localRequest("http://127.0.0.1:45825/readyz")).status,
     200,
   );
   console.log(
-    "Passed onboarding, test subscription, public profile, mobile accessibility, remote queue, sandbox reminder, offline recovery, service completion and admin health.",
+    "Passed onboarding, test subscription, public profile, mobile accessibility, remote queue, sandbox reminder, offline recovery and service completion.",
   );
 }
