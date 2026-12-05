@@ -57,6 +57,18 @@ export const ordersSchema = z.object({
   orders: z.array(summary),
 });
 export type OrderSummary = z.infer<typeof summary>;
+export const orderTrend = z.array(z.object({
+  date: z.iso.date(),
+  received: z.number().int().nonnegative(),
+  completed: z.number().int().nonnegative(),
+}));
+export const orderOverviewSchema = z.object({
+  counts: ordersSchema.shape.counts,
+  recent: summary.array(),
+  upcoming: summary.array(),
+  activity: orderTrend.nullable(),
+  observed_at: z.string(),
+});
 export const detailSchema = summary.extend({
   owner_whatsapp_consent: z.object({ source: z.string(), at: z.string() }).nullish(),
   phone: z.string().nullable(),
@@ -83,7 +95,10 @@ export const detailSchema = summary.extend({
   ),
 });
 export type OrderDetail = z.infer<typeof detailSchema>;
-export type OrderBucket = "all" | "pending" | "ready" | "completed" | "overdue";
+export const orderBuckets = ["all", "pending", "ready", "completed", "overdue"] as const;
+export type OrderBucket = (typeof orderBuckets)[number];
+export const orderSorts = ["newest", "delivery", "customer"] as const;
+export type OrderSort = (typeof orderSorts)[number];
 export type OrderFilters = {
   search_text: string;
   bucket: OrderBucket;

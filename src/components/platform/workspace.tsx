@@ -8,11 +8,11 @@ import {
   billing,
   plans,
   summary,
-  analytics,
   workspaces,
   shopUrl,
+  usesQueue,
 } from "@/lib/platform";
-import { Access, fields, ReadState, usePlatformRead } from "./shared";
+import { fields, ReadState, usePlatformRead } from "./shared";
 import { ResultMessage, useOrderAction } from "../orders/use-order-action";
 import { PrintableQr } from "../business-qr";
 import { ProfileEditor } from "./profile";
@@ -20,69 +20,85 @@ import { OwnerShop } from "../live/owner";
 import { Notifications } from "../notifications";
 import { PaymentSettings } from "../orders/payments";
 import { OwnerOrders } from "../orders/dashboard";
-import { useQueueSession } from "../live/session";
+import { PhoneAccess, useQueueSession } from "../live/session";
 import { OwnerToolbar } from "./owner-toolbar";
 import { BusinessDashboardLayout } from "./business-dashboard-layout";
 import { dashboardModules, dashboardUrl } from "./dashboard-modules";
-import { OrderOverview, QueueOverview } from "./dashboard-overview";
+import { NewOrderLink, OrderOverview, QueueOverview } from "./dashboard-overview";
+
+import { OwnerEmpty, OwnerLoading } from "./owner-ui";
+import { Analytics } from "./owner-analytics";
+import { Brand } from "../brand";
+import { ThemeToggle } from "../theme-toggle";
+import { liveConfigured } from "@/lib/supabase/client";
 
 type Summary = z.infer<typeof summary>;
 type WorkspaceView = "overview" | "orders" | "queue";
 
+function WorkspaceAccount({ businesses, current }: {
+  businesses: z.infer<typeof workspaces>;
+  current?: string;
+}) {
+  const router = useRouter();
+  return <div className="owner-account-content">
+    {businesses.length > (current ? 1 : 0) && (
+      <label>
+        Switch business
+        <select value={current ?? ""} onChange={event => router.push(dashboardUrl(event.target.value))}>
+          {!current && <option value="" disabled>Choose a business</option>}
+          {businesses.map(business => (
+            <option key={business.id} value={business.id}>{business.name}</option>
+          ))}
+        </select>
+      </label>
+    )}
+    <PhoneAccess emailLogin />
+  </div>;
+}
+
 export function Workspace({ view }: { view?: WorkspaceView }) {
   const invitation = useSearchParams().get("invite");
-  const { user } = useQueueSession();
-  return (
-    <>
-      {(!user || (user.is_anonymous && !invitation)) && <OwnerToolbar />}
-      <Access emailLogin={!invitation} accountInHeader>
-        <Businesses view={view} />
-      </Access>
-    </>
+  const { user, ready } = useQueueSession();
+  if (!liveConfigured) return (
+    <div className="owner-app"><OwnerToolbar /><div className="owner-content">
+      <OwnerEmpty>Connect Supabase to open your business dashboard.</OwnerEmpty>
+    </div></div>
   );
+  if (!ready || !user || (user.is_anonymous && !invitation)) {
+    return <div className="owner-app owner-auth">
+      <div className="owner-auth-theme"><ThemeToggle /></div>
+      <section className="owner-auth-card" aria-label="Owner sign-in">
+        <Brand href="/owner/" />
+        {ready ? <PhoneAccess emailLogin={!invitation} ownerLogin={!invitation} />
+          : <OwnerLoading label="Restoring your session…" />}
+      </section>
+    </div>;
+  }
+  return <Businesses key={user.id} view={view} />;
 }
+
 function Businesses({ view }: { view?: WorkspaceView }) {
-  const params = useSearchParams(),
-    router = useRouter(),
-    r = usePlatformRead("tenant_workspaces", {}, workspaces),
-    a = useOrderAction();
-  const invitation = params.get("invite"),
-    requested = params.get("business"),
-    current = requested === null ? r.data?.[0] : r.data?.find(b => b.id === requested);
+  const params = useSearchParams();
+  const r = usePlatformRead("tenant_workspaces", {}, workspaces);
+  const a = useOrderAction();
+  const { user } = useQueueSession();
+  const invitation = params.get("invite");
+  const requested = params.get("business");
+  const current = requested === null ? r.data?.[0] : r.data?.find(b => b.id === requested);
   const staffSettings = view === "overview" && params.get("settings") === "staff";
-  const hasOwnedBusiness = r.data?.some((business) => business.role === "owner");
-  const toolbar = (
-    <OwnerToolbar>
-      {r.data?.length ? (
-        <label className="owner-switcher">
-          <span>Business workspace</span>
-          <select aria-label="Business workspace" value={current?.id ?? ""} onChange={event =>
-            router.push(dashboardUrl(event.target.value))}>
-            {!current && <option value="" disabled>Choose a business</option>}
-            {r.data.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-        </label>
-      ) : undefined}
-    </OwnerToolbar>
-  );
-  const register = !invitation && (
-    <Link className="text-link" href={hasOwnedBusiness
-      ? "/owner/register/?new=1" : "/owner/register/"}>
-      {hasOwnedBusiness ? "Register another business" : "Register a business"}
-    </Link>
-  );
   if (r.data && !r.error && current && !current.suspended && !invitation) {
     return <WorkspaceBody key={current.id} id={current.id}
       view={params.get("view") ?? view ?? "overview"}
-      staffSettings={staffSettings} toolbar={toolbar} register={register} />;
+      staffSettings={staffSettings} account={<WorkspaceAccount businesses={r.data} current={current.id} />} />;
   }
   return (
-    <>
-      {toolbar}
-      <div className="container page stack">
+    <div className="owner-app">
+      <OwnerToolbar />
+      <div className="owner-content">
         {invitation && (
           <section className="panel">
             <h2>Staff invitation</h2>
+            {user?.is_anonymous && <PhoneAccess />}
             <button className="button primary" disabled={a.busy}
               onClick={() => a.run(invitation, async () => {
                 if (!z.uuid().safeParse(invitation).success ||
@@ -95,38 +111,44 @@ function Businesses({ view }: { view?: WorkspaceView }) {
             <ResultMessage {...a} />
           </section>
         )}
-        {r.error || !r.data ? <ReadState {...r} retry={r.refresh} /> : (
-          current?.suspended ? (
+        {r.error ? <ReadState {...r} retry={r.refresh} />
+          : !r.data ? <OwnerLoading label="Opening your dashboard…" />
+          : current?.suspended ? (
             <p role="alert">Business suspended. Contact the platform administrator.</p>
           ) : !current && requested !== null ? (
             <p role="alert">You do not have access to the requested workspace.</p>
-          ) : !current ? <p>No workspaces assigned.</p> : (
+          ) : !current ? (
+            <section className="panel">
+              <h1>No workspaces assigned</h1>
+              {!invitation && <Link className="button primary" href="/owner/register/">Register a business</Link>}
+            </section>
+          ) : (
             <Link className="text-link" href={dashboardUrl(current.id)}>Open business dashboard</Link>
-          )
-        )}
-        {register}
+          )}
+        {r.data && <details className="panel owner-fallback-account">
+          <summary>Account</summary><WorkspaceAccount businesses={r.data} />
+        </details>}
       </div>
-    </>
+    </div>
   );
 }
 
-function WorkspaceBody({ id, view, staffSettings, toolbar, register }: {
+function WorkspaceBody({ id, view, staffSettings, account }: {
   id: string;
   view: string;
   staffSettings: boolean;
-  toolbar: ReactNode;
-  register: ReactNode;
+  account: ReactNode;
 }) {
   const r = usePlatformRead("tenant_summary", { shop: id }, summary);
-  if (r.error || !r.data) return <>
-    {toolbar}<div className="container page"><ReadState {...r} retry={r.refresh} /></div>
-  </>;
+  const params = useSearchParams();
   const d = r.data;
-  if (d.profile.suspended) return <>
-    {toolbar}<p className="container page" role="alert">
-      Business suspended. Contact the platform administrator.
-    </p>
-  </>;
+  if (r.error || !d || d.profile.suspended) return <div className="owner-app">
+    <OwnerToolbar /><div className="owner-content">
+      {d?.profile.suspended ? <p role="alert">Business suspended. Contact the platform administrator.</p>
+        : r.error ? <ReadState {...r} retry={r.refresh} /> : <OwnerLoading label="Opening your dashboard…" />}
+      {(r.error || d?.profile.suspended) && <details className="panel owner-fallback-account"><summary>Account</summary>{account}</details>}
+    </div>
+  </div>;
   const { capabilities, navigation, overview, createOrders, paymentSettings } =
     dashboardModules({
       category: d.profile.category,
@@ -139,19 +161,25 @@ function WorkspaceBody({ id, view, staffSettings, toolbar, register }: {
   const section = navigation.find(item => item.id === active);
   const allowed = Boolean(section) &&
     (view !== "new" || createOrders) && (view !== "payments" || paymentSettings);
-  const title = view === "overview" ? "Business dashboard"
+  const title = view === "overview" ? "Dashboard"
     : view === "new" ? "New Order"
     : view === "payments" ? "Payment Settings"
-    : section?.label ?? "Business workspace";
+    : section?.label ?? "Page unavailable";
   return (
-    <BusinessDashboardLayout business={id} name={d.profile.name} title={title}
-      active={active} navigation={navigation} toolbar={toolbar}>
+    <BusinessDashboardLayout business={id} name={d.profile.name} category={d.profile.category} title={title}
+      active={active} navigation={navigation} account={account}
+      action={allowed && createOrders && (view === "overview" || (view === "orders" && !params.has("order")))
+        ? <NewOrderLink shop={id} /> : undefined}
+      description={allowed && view === "overview" ? (
+        overview === "orders" ? "Review current work, upcoming deliveries, and customer updates."
+          : overview === "queue" ? "See who is waiting and keep today’s visits moving." : undefined
+      ) : undefined}>
       {!allowed ? <p role="alert">This section is unavailable for this business.</p> : (
         <>
           {view === "overview" && (
-            overview === "orders" ? <OrderOverview shop={id} createOrders={createOrders} />
+            overview === "orders" ? <OrderOverview shop={id} showNotifications={capabilities.manage} />
             : overview === "queue" && capabilities.queue ? <QueueOverview shop={id} />
-            : <section className="business-card">
+            : <section className="panel">
                 <h2>Active usage</h2>
                 <p>{d.usage.tokens} active tokens</p>
                 <p>{d.usage.orders} active orders</p>
@@ -160,35 +188,39 @@ function WorkspaceBody({ id, view, staffSettings, toolbar, register }: {
           {(view === "orders" || view === "new") && <OwnerOrders shop={id} view={view} />}
           {(view === "queue" || view === "services" || view === "history") &&
             <OwnerShop key={view} shop={id} view={view} />}
-          {view === "analytics" && <Analytics id={id} max={d.plan.analytics_days} queue={d.profile.queue} />}
-          {view === "notifications" && <Notifications shop={id} owner boutique={d.profile.category === "Boutique & Tailoring"} />}
+          {view === "analytics" && <Analytics id={id} max={d.plan.analytics_days} queue={usesQueue(d.profile.category)} />}
+          {view === "notifications" && <Notifications shop={id} owner orderBusiness={!usesQueue(d.profile.category)} />}
           {view === "payments" && <PaymentSettings shop={id} />}
           {view === "settings" && (
-            <>
-              <ProfileEditor p={d.profile} refresh={r.refresh} />
-              <details className="panel">
-                <summary>Onboarding checklist</summary>
-                <ul>
-                  {Object.entries(d.checklist).map(([label, done]) => (
-                    <li key={label}>{label} ({done ? "complete" : "pending"})</li>
-                  ))}
-                </ul>
-              </details>
-              <Link className="text-link" href={shopUrl(id)}>Preview public page</Link>
-              <PrintableQr href={shopUrl(id)} name={d.profile.name} />
-              {paymentSettings && <Link className="button secondary" href={dashboardUrl(id, "payments")}>
-                Payment Settings
-              </Link>}
+            <div className="stack">
+              <div className="owner-settings-grid owner-business-settings">
+                <ProfileEditor p={d.profile} refresh={r.refresh} />
+                <div className="stack">
+                  <PrintableQr href={shopUrl(id)} name={d.profile.name} />
+                  {paymentSettings && <section className="panel owner-settings-links">
+                    <h2>Payments</h2>
+                    <p>Manage your UPI QR and review customer payment claims.</p>
+                    <Link className="button secondary" href={dashboardUrl(id, "payments")}>Payment Settings</Link>
+                  </section>}
+                  <section className="panel">
+                    <h2>Setup checklist</h2>
+                    <ul className="owner-checklist">
+                      {Object.entries(d.checklist).map(([label, done]) => (
+                        <li key={label}><span>{label}</span><small>{done ? "Complete" : "Pending"}</small></li>
+                      ))}
+                    </ul>
+                  </section>
+                </div>
+              </div>
               {createOrders && <OwnerOrders shop={id} view="settings" />}
               <details className="panel"><summary>Business plan</summary>
                 <Pricing shop={id} current={d.plan.code} refresh={r.refresh} />
               </details>
-            </>
+            </div>
           )}
           {capabilities.manage && staffSettings && <Team d={d} refresh={r.refresh} />}
         </>
       )}
-      {register && <div className="business-register">{register}</div>}
     </BusinessDashboardLayout>
   );
 }
@@ -333,98 +365,6 @@ export function Pricing({
         ))}
       </div>
       <ResultMessage {...a} />
-    </section>
-  );
-}
-function Analytics({
-  id,
-  max,
-  queue,
-}: {
-  id: string;
-  max: number;
-  queue: boolean;
-}) {
-  const [range, setRange] = useState(7),
-    days = Math.min(max, range),
-    r = usePlatformRead("business_analytics", { shop: id, days }, analytics);
-  const d = r.data;
-  return (
-    <section className="panel">
-      <h2>Business analytics</h2>
-      <label>
-        Reporting period
-        <select value={days} onChange={(e) => setRange(Number(e.target.value))}>
-          {Array.from(new Set([7, 30, max]))
-            .filter((n) => n <= max)
-            .map((n) => (
-              <option key={n} value={n}>
-                {n} days
-              </option>
-            ))}
-        </select>
-      </label>
-      {r.error || !d ? (
-        <ReadState {...r} retry={r.refresh} />
-      ) : d.visits + d.orders + d.notifications === 0 ? (
-        <p>No activity in this period.</p>
-      ) : (
-        <>
-          <p>Activity created during this period · {d.zone}</p>
-          <dl className="review">
-            {[
-              ...(queue
-                ? [
-                    ["Customers served", d.served],
-                    ["Average wait (minutes)", d.wait],
-                    ["Average service (minutes)", d.duration],
-                    ["Abandonment (%)", d.abandonment],
-                    ["No-show (%)", d.no_show],
-                    [
-                      "Peak local hour",
-                      d.peak === null
-                        ? null
-                        : String(d.peak).padStart(2, "0") + ":00",
-                    ],
-                  ]
-                : [
-                    ["Orders received", d.orders],
-                    ["Orders completed", d.completed],
-                    ["Overdue orders", d.overdue],
-                    ["Average completion (hours)", d.order_hours],
-                  ]),
-              ["Confirmed delivery (%)", d.success],
-              ["Failed delivery (%)", d.failure],
-              ["Unknown delivery outcomes", d.unknown],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v ?? "No observations"}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>
-            Delivery percentages use jobs with a confirmed delivery or a
-            definitive failure. Unknown submissions are counted separately.
-          </p>
-          {queue &&
-            [
-              ["Daily queue volume", d.daily],
-              ["Weekly queue volume", d.weekly],
-            ].map(([title, values]) => (
-              <details key={String(title)}>
-                <summary>{String(title)}</summary>
-                {Object.entries(values)
-                  .sort()
-                  .map(([period, count]) => (
-                    <p key={period}>
-                      {period} · {count} visits
-                    </p>
-                  ))}
-              </details>
-            ))}
-        </>
-      )}
     </section>
   );
 }

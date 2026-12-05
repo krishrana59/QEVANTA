@@ -12,6 +12,8 @@ import { command } from "@/lib/supabase/client";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
 import { ResultMessage, useOrderAction } from "./use-order-action";
+import { OrderStatus } from "./owner-order-table";
+import { OwnerLoading } from "../platform/owner-ui";
 export function OrderDetailPanel({
   id,
   shop,
@@ -31,7 +33,7 @@ export function OrderDetailPanel({
     false,
   );
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
-  if (!r.data) return <p role="status">Loading order details…</p>;
+  if (!r.data) return shop ? <OwnerLoading label="Loading order details…" /> : <p role="status">Loading order details…</p>;
   return (
     <Details
       detail={r.data}
@@ -106,16 +108,18 @@ function Details({
   }
   const next = d.steps.find((s) => s.position === d.stage + 1);
   return (
-    <section className="order-details stack">
+    <section className={shop ? "order-details owner-order-detail" : "order-details stack"}>
       <div className="panel">
         <span className="eyebrow">
           SO-{d.order_no} · {d.category}
         </span>
-        <h2>{d.business_name}</h2>
+        <h2>{shop ? d.customer_name : d.business_name}</h2>
         <p>{d.description}</p>
         <div className="inline-actions">
-          <span className="status">{d.status}</span>
-          {d.overdue && <strong className="overdue-label">Overdue</strong>}
+          {shop ? <OrderStatus order={d} /> : <>
+            <span className="status">{d.status}</span>
+            {d.overdue && <strong className="overdue-label">Overdue</strong>}
+          </>}
         </div>
         <dl className="review">
           {[
@@ -289,7 +293,7 @@ function Details({
           </form>
         )}
       </section>
-      <ResultMessage {...a} />
+      {shop ? <div className="owner-detail-feedback"><ResultMessage {...a} /></div> : <ResultMessage {...a} />}
     </section>
   );
 }

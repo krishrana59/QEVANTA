@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { supabase } from "./supabase/client";
 import { serviceSchema } from "./queue/model";
+import { orderTrend } from "./orders/model";
 export const categories = [
   "Barber",
   "Salon",
@@ -52,6 +53,7 @@ export type PlatformArgs = {
     zone: string;
   };
   business_analytics: { shop: string; days: number };
+  owner_business_reports: { shop: string; days: number };
   change_test_plan: { shop: string; chosen: string };
   invite_staff: { shop: string; phone: string; staff_role: string };
   accept_staff: { invitation: string };
@@ -129,6 +131,19 @@ export const analytics = z.object({
   success: metric,
   failure: metric,
 });
+const reportCount = z.number().int().nonnegative();
+export const ownerReports = analytics.extend({
+  order_activity: z.object({
+    trend: orderTrend,
+    received: reportCount,
+    completed: reportCount,
+    average_hours: metric,
+    status: z.object({ working: reportCount, ready: reportCount, complete: reportCount, overdue: reportCount }),
+  }).nullable(),
+  notification_trend: z.array(z.object({
+    date: z.iso.date(), sent: reportCount, delivered: reportCount, failed: reportCount, unknown: reportCount,
+  })),
+});
 export const overview = z.object({
   count: z.number(),
   tokens: z.number(),
@@ -173,9 +188,18 @@ export async function platform<K extends keyof PlatformArgs>(
   name: K,
   args: PlatformArgs[K],
 ) {
-  const { data, error } = await supabase()
-    .rpc(name, args)
-    .abortSignal(AbortSignal.timeout(20000));
+  const client = supabase();
+  const restoresWorkspace = name === "tenant_workspaces" || name === "tenant_summary";
+  const accessToken = restoresWorkspace ? (await client.auth.getSession()).data.session?.access_token : undefined;
+  const request = client.rpc(name, args).abortSignal(AbortSignal.timeout(20000));
+  // Pin this workspace read to the session we can recover if PostgREST rejects it.
+  if (accessToken) request.setHeader("Authorization", "Bearer " + accessToken);
+  const { data, error, status } = await request;
+  if (restoresWorkspace && status === 401 && (error?.code === "PGRST301" || error?.code === "PGRST303")) {
+    const current = (await client.auth.getSession()).data.session?.access_token;
+    if (current && current === accessToken) await client.auth.signOut({ scope: "local" });
+    throw new Error("Your session could not be restored. Sign in again or retry if you just signed in.");
+  }
   if (error)
     throw new Error(
       error.message || "Workspace request could not be confirmed.",

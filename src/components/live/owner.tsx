@@ -11,11 +11,12 @@ import {
 } from "./queue-ui";
 import { QueueSettings } from "./configure";
 import { PrintableQr } from "../business-qr";
+import { OwnerEmpty, OwnerLoading, OwnerStatus } from "../platform/owner-ui";
 export function OwnerShop({ shop, view }: { shop: string; view: "queue" | "services" | "history" }) {
   const [page, setPage] = useState(0);
   const r = useShop(shop, page);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
-  if (!r.data) return <p role="status">Loading queue…</p>;
+  if (!r.data) return <OwnerLoading label="Loading queue…" />;
   if (!r.data.owner) return <p>Owner access required.</p>;
   if (view === "services") return r.data.manager
     ? <QueueSettings snapshot={r.data} refresh={r.refresh} />
@@ -23,12 +24,14 @@ export function OwnerShop({ shop, view }: { shop: string; view: "queue" | "servi
   if (view === "history") return (
       <section className="panel live-settings">
         <h2>Token history · {r.data.history_count}</h2>
-        {r.data.history.map((t) => (
-          <p key={t.id}>
-            #{t.number} · {t.service_name} · {t.status}
-          </p>
-        ))}
-        {!r.data.history.length && <p>No past visits on this page.</p>}
+        {r.data.history.length ? <ul className="owner-deliveries">{r.data.history.map(t => (
+          <li key={t.id}>
+            <strong>#{t.number} · {t.service_name}</strong>
+            <OwnerStatus tone={t.status === "completed" ? "green" : "yellow"}>
+              <span className="business-queue-state">{t.status}</span>
+            </OwnerStatus>
+          </li>
+        ))}</ul> : <OwnerEmpty>No past visits on this page.</OwnerEmpty>}
         <div className="inline-actions">
           {page > 0 && (
             <button onClick={() => setPage(page - 1)}>Previous page</button>
@@ -75,8 +78,11 @@ function Desk({
   ) => run(() => command("serve_queue", { shop, ticket, action }));
   return (
     <>
+      <section className="panel form-panel">
       <div className="row live-state">
-        <span className="status">{s.queue.state}</span>
+        <OwnerStatus tone={s.queue.state === "open" ? "green" : "yellow"}>
+          <span className="business-queue-state">{s.queue.state}</span>
+        </OwnerStatus>
         <SyncStatus online={online} />
       </div>
       <div className="inline-actions big-controls">
@@ -114,10 +120,12 @@ function Desk({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      </section>
       {showQr && <PrintableQr name={s.business.name} href={queueUrl(shop)} />}
+      <div className="owner-settings-grid">
       <section className="panel live-section">
         <h2>Current service</h2>
-        {active.length === 0 && <p>No customers called or in service.</p>}
+        {active.length === 0 && <OwnerEmpty>No customers called or in service.</OwnerEmpty>}
         {active.map((t) => (
           <article key={t.id} className="live-token">
             <div>
@@ -188,9 +196,10 @@ function Desk({
             </div>
           ))
         ) : (
-          <p>The waiting list is empty.</p>
+          <OwnerEmpty>The waiting list is empty.</OwnerEmpty>
         )}
       </section>
+      </div>
 
     </>
   );

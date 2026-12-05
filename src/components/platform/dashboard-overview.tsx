@@ -1,96 +1,83 @@
 "use client";
-import { useCallback, type ReactNode } from "react";
 import Link from "next/link";
-import { Plus } from "lucide-react";
-import { orderList } from "@/lib/orders/api";
-import { initialOrderFilters, promiseLabel } from "@/lib/orders/model";
+import { useCallback } from "react";
+import { ArrowRight, CalendarClock, CircleCheck, ClipboardList, Clock3, ListOrdered, PackageCheck, Plus, Timer, UsersRound } from "lucide-react";
+import { orderOverview } from "@/lib/orders/api";
+import { promiseLabel } from "@/lib/orders/model";
 import { estimateWaits } from "@/lib/queue/estimate";
 import type { Snapshot } from "@/lib/queue/model";
 import { useResource, useShop } from "../live/use-queue";
 import { LoadProblem, useQueueClock, waitLabel } from "../live/queue-ui";
 import { dashboardUrl } from "./dashboard-modules";
-
-function Metrics({ items }: { items: [string, ReactNode, string?][] }) {
-  return (
-    <dl className="business-metrics">
-      {items.map(([label, value, detail]) => (
-        <div key={label} className="business-card">
-          <dt>{label}</dt>
-          <dd>{value}</dd>
-          {detail && <dd className="business-metric-detail">{detail}</dd>}
-        </div>
-      ))}
-    </dl>
-  );
-}
+import { OwnerEmpty, OwnerLoading, OwnerMetrics, OwnerStatus } from "./owner-ui";
+import { OwnerOrderTable } from "../orders/owner-order-table";
+import { WhatsAppSummary } from "../notifications";
+import { OwnerTrend, orderTrendSeries } from "./owner-trend";
 
 export function NewOrderLink({ shop }: { shop: string }) {
   return (
     <Link className="button primary" href={dashboardUrl(shop, "new")}>
-      <Plus size={17} aria-hidden /> New Order
+      <Plus size={18} aria-hidden /> New Order
     </Link>
   );
 }
 
-export function OrderOverview({ shop, createOrders }: { shop: string; createOrders: boolean }) {
-  const load = useCallback(() => orderList(shop, initialOrderFilters), [shop]);
+export function OrderOverview({ shop, showNotifications }: { shop: string; showNotifications: boolean }) {
+  const load = useCallback(() => orderOverview(shop), [shop]);
   const result = useResource("order-overview/" + shop, null, load, false);
   const data = result.data;
   const ordersUrl = dashboardUrl(shop, "orders");
   if (result.error) return <LoadProblem message={result.error} retry={result.refresh} />;
-  if (!data) return <p role="status">Loading orders...</p>;
-  const upcoming = data.orders
-    .filter(order => order.kind === "working" && !order.overdue)
-    .sort((a, b) => a.promised_date.localeCompare(b.promised_date) ||
-      (a.promised_time ?? "24:00").localeCompare(b.promised_time ?? "24:00"))
-    .slice(0, 5);
+  if (!data) return <OwnerLoading label="Loading orders…" />;
+  const observedAt = new Date(data.observed_at);
+  const shopDate = (timezone: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: timezone }).format(observedAt);
+  const upcoming = data.upcoming;
   return (
     <>
-      <Metrics items={[
-        ["Pending orders", data.counts.pending], ["Completed", data.counts.completed],
-        ["Ready for delivery", data.counts.ready], ["Overdue", data.counts.overdue],
+      <OwnerMetrics items={[
+        { label: "Pending orders", value: data.counts.pending, icon: ClipboardList, tone: "yellow", href: ordersUrl + "&bucket=pending" },
+        { label: "Completed orders", value: data.counts.completed, icon: CircleCheck, tone: "green", href: ordersUrl + "&bucket=completed" },
+        { label: "Ready for delivery", value: data.counts.ready, icon: PackageCheck, tone: "blue", href: ordersUrl + "&bucket=ready" },
+        { label: "Overdue orders", value: data.counts.overdue, icon: Clock3, tone: "red", href: ordersUrl + "&bucket=overdue" },
       ]} />
-      <section className="business-card business-records">
-        <div className="business-card-heading">
-          <h2>Recent orders</h2>
-          {createOrders && <NewOrderLink shop={shop} />}
-        </div>
-        {data.orders.length ? (
-          <>
-            <ul>
-              {data.orders.slice(0, 5).map(order => (
-                <li key={order.id}>
-                  <strong>SO-{order.order_no}</strong>
-                  <div><b>{order.customer_name}</b><p className="business-record-detail">{order.description}</p></div>
-                  <Link className="business-record-link" href={ordersUrl + "&order=" + order.id}
-                    aria-label={"View order SO-" + order.order_no}>View</Link>
-                </li>
-              ))}
-            </ul>
-            <Link className="text-link" href={ordersUrl}>View all orders</Link>
-          </>
-        ) : <p>No orders yet.</p>}
-      </section>
-      {data.orders.length > 0 && (
-        <section className="business-card business-records">
-          <h2>Upcoming deliveries</h2>
-          <p className="business-record-detail">From the 25 most recent orders</p>
-          {upcoming.length ? (
-            <ul>
-              {upcoming.map(order => (
-                <li key={order.id}>
-                  <strong>SO-{order.order_no}</strong>
-                  <div><b>{order.customer_name}</b><p className="business-record-detail">
-                    {promiseLabel(order.promised_date, order.promised_time, order.timezone)}
-                  </p></div>
-                  <Link className="business-record-link" href={ordersUrl + "&order=" + order.id}
-                    aria-label={"View delivery for order SO-" + order.order_no}>View</Link>
-                </li>
-              ))}
-            </ul>
-          ) : <p>No upcoming deliveries in the recent orders.</p>}
+      <div className="owner-overview-grid">
+        <div className="stack">
+        <section className="panel owner-table-card">
+          <div className="owner-section-heading">
+            <h2>Recent orders</h2>
+            <Link className="owner-inline-link" href={ordersUrl}>View all orders <ArrowRight size={15} aria-hidden /></Link>
+          </div>
+          {data.recent.length ? (
+            <OwnerOrderTable compact orders={data.recent} action={order => (
+              <Link className="owner-inline-link" href={ordersUrl + "&order=" + order.id}
+                aria-label={"View order SO-" + order.order_no}>View <ArrowRight size={15} aria-hidden /></Link>
+            )} />
+          ) : <OwnerEmpty>New orders will appear here.</OwnerEmpty>}
         </section>
-      )}
+        {data.activity && <OwnerTrend title="Order activity" description={`Last ${data.activity.length} days`}
+          data={data.activity} series={orderTrendSeries} compact />}
+        </div>
+        <div className="stack owner-overview-aside">
+          <section className="panel">
+            <div className="owner-section-heading"><h2>Upcoming deliveries</h2><CalendarClock size={19} aria-hidden /></div>
+            <p className="owner-muted">Next five due across all open orders</p>
+            {upcoming.length ? (
+              <ul className="owner-deliveries">
+                {upcoming.map(order => {
+                  return <li key={order.id}>
+                    <div><Link className="owner-inline-link" href={ordersUrl + "&order=" + order.id}>
+                      SO-{order.order_no} · {order.customer_name}
+                    </Link><small>{promiseLabel(order.promised_date, order.promised_time, order.timezone).split(" (")[0]}</small></div>
+                    {order.promised_date === shopDate(order.timezone) ? <OwnerStatus tone="yellow">Today</OwnerStatus>
+                      : order.kind === "ready" ? <OwnerStatus tone="green">Ready</OwnerStatus> : null}
+                  </li>;
+                })}
+              </ul>
+            ) : <OwnerEmpty>No upcoming deliveries.</OwnerEmpty>}
+          </section>
+          {showNotifications && <WhatsAppSummary shop={shop} />}
+        </div>
+      </div>
     </>
   );
 }
@@ -98,7 +85,7 @@ export function OrderOverview({ shop, createOrders }: { shop: string; createOrde
 export function QueueOverview({ shop }: { shop: string }) {
   const result = useShop(shop);
   if (result.error) return <LoadProblem message={result.error} retry={result.refresh} />;
-  if (!result.data) return <p role="status">Loading queue...</p>;
+  if (!result.data) return <OwnerLoading label="Loading queue…" />;
   if (!result.data.owner) return <p role="alert">Queue access is unavailable.</p>;
   return <QueueOverviewData snapshot={result.data} received={result.received} />;
 }
@@ -114,41 +101,42 @@ function QueueOverviewData({ snapshot, received }: { snapshot: Snapshot; receive
   const shop = snapshot.business.id;
   return (
     <>
-      <Metrics items={[
-        ["Waiting customers", waiting],
-        ["Queue status", <span key="state" className="business-queue-state">{state}</span>],
-        ["Completed tokens", completed, history_count > history.length ? "In the latest 25 history records" : undefined],
-        ["Estimated wait", within_hours ? waitLabel(wait) : "Estimate on hold", "For a new arrival"],
+      <OwnerMetrics items={[
+        { label: "Waiting customers", value: waiting, icon: UsersRound, tone: "yellow" },
+        { label: "Queue status", value: <span className="business-queue-state">{state}</span>, icon: ListOrdered, tone: "blue" },
+        { label: "Completed tokens", value: completed, icon: CircleCheck, tone: "green",
+          note: history_count > history.length ? "Among the 25 latest tokens" : undefined },
+        { label: "Estimated wait", value: within_hours ? waitLabel(wait) : "On hold", icon: Timer, note: "For a new arrival" },
       ]} />
-      <section className="business-card business-records">
-        <div className="business-card-heading">
-          <h2>Current service</h2>
-          <Link className="button primary" href={dashboardUrl(shop, "queue")}>Open live queue</Link>
-        </div>
-        {active.length ? <QueueRows tokens={active} /> : <p>No customers are currently called or in service.</p>}
-      </section>
-      <section className="business-card business-records">
-        <h2>Recent queue activity</h2>
-        {history.length ? (
-          <>
-            <QueueRows tokens={history.slice(0, 5)} />
-            <Link className="text-link" href={dashboardUrl(shop, "history")}>View token history</Link>
-          </>
-        ) : <p>No completed, skipped or cancelled tokens yet.</p>}
-      </section>
+      <div className="owner-overview-grid">
+        <section className="panel">
+          <div className="owner-section-heading">
+            <h2>Current service</h2>
+            <Link className="button primary" href={dashboardUrl(shop, "queue")}>Open live queue</Link>
+          </div>
+          {active.length ? <QueueRows tokens={active} /> : <OwnerEmpty>No customers are currently called or in service.</OwnerEmpty>}
+        </section>
+        <section className="panel">
+          <div className="owner-section-heading">
+            <h2>Recent queue activity</h2>
+            <Link className="owner-inline-link" href={dashboardUrl(shop, "history")}>View history <ArrowRight size={15} aria-hidden /></Link>
+          </div>
+          {history.length ? <QueueRows tokens={history.slice(0, 5)} /> : <OwnerEmpty>No completed, skipped or cancelled tokens yet.</OwnerEmpty>}
+        </section>
+      </div>
     </>
   );
 }
 
 function QueueRows({ tokens }: { tokens: Snapshot["tokens"] }) {
-  return <ul>{tokens.map(token => (
+  return <ul className="owner-deliveries">{tokens.map(token => (
     <li key={token.id}>
-      <strong>#{token.number}</strong>
-      <div>
-        <b>{token.service_name}</b>
-        {token.customer_name && <p className="business-record-detail">{token.customer_name}</p>}
+      <div><strong>#{token.number} · {token.service_name}</strong>
+        {token.customer_name && <small>{token.customer_name}</small>}
       </div>
-      <span className="business-queue-state">{token.status}</span>
+      <OwnerStatus tone={token.status === "completed" ? "green" : "blue"}>
+        <span className="business-queue-state">{token.status}</span>
+      </OwnerStatus>
     </li>
   ))}</ul>;
 }

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { analytics, overview, profile, summary } from "../src/lib/platform.ts";
+import { analytics, overview, ownerReports, profile, summary } from "../src/lib/platform.ts";
+import { orderOverviewSchema, ordersSchema } from "../src/lib/orders/model.ts";
 export function platformTests({
   db,
   request,
@@ -75,6 +76,84 @@ export function platformTests({
       ]),
       /timezone/,
     );
+  });
+  test("owner order reads sort before pagination and include older upcoming orders without leaking across tenants", async () => {
+    const id = await call(owner, "onboard_business($1,$2)", [randomUUID(), enrollment]);
+    const other = await shop();
+    assert.equal((await call(owner,"owner_order_overview($1)",[id])).activity,null);
+    await plan(id,"pro");
+    const { rows } = await db().query(`
+      insert into queue_private.service_orders (business_id,customer_name,customer_phone,customer_fingerprint,
+        description,workflow_id,promised_date,timezone,due_at,estimate_paise,advance_paise)
+      select $1,case when i=1 then 'A First' else 'Z Customer '||lpad(i::text,2,'0') end,
+        '+919000000011',queue_private.phone_fingerprint('919000000011'),'Fitting',
+        queue_private.order_workflow($1,'Boutique & Tailoring'),current_date+i,'Asia/Kolkata',
+        now()+make_interval(days=>i),50000,0
+      from generate_series(1,30) i returning id,order_no
+    `,[id]);
+    const list = async (actor, page, sort, bucket = "all", search = "", workspace = id) => ordersSchema.parse(
+      await call(actor,"owner_service_orders($1,$2,$3,'',null,$4,$5)",[workspace,search,bucket,page,sort]));
+    const first = await list(owner,0,"customer");
+    assert.equal(first.total,30);
+    assert.equal(first.orders[0].id,rows[0].id);
+    assert.equal(first.orders[0].customer_name,"A First");
+    assert.ok(!("customer_phone" in (await call(owner,"owner_service_orders($1,'','all','',null,0,'customer')",[id])).orders[0]));
+    const second = await list(owner,1,"customer");
+    assert.equal(second.orders.length,5);
+    assert.equal(new Set([...first.orders,...second.orders].map(order => order.id)).size,30);
+    assert.equal((await list(owner,0,"delivery","pending","9000000011")).orders[0].id,rows[0].id);
+    assert.equal((await list(owner,0,"newest","completed")).total,0);
+    const dashboard = orderOverviewSchema.parse(await call(owner,"owner_order_overview($1)",[id]));
+    assert.equal(dashboard.upcoming[0].id,rows[0].id);
+    assert.ok(!dashboard.recent.some(order => order.id===rows[0].id));
+    assert.equal(dashboard.activity.length,7);
+    await assert.rejects(list(owner,0,"invalid"),/filters|sorting/);
+    await assert.rejects(list(owner,0,"newest","all","",other.id),/module/);
+    await assert.rejects(list(guest,0,"newest"),/access/);
+    await assert.rejects(call(null,"owner_order_overview($1)",[id]),/permission/);
+    await assert.rejects(call(guest,"owner_order_overview($1)",[id]),/access/);
+    await db().query("update queue_private.subscriptions set suspended=true where business_id=$1",[id]);
+    await assert.rejects(call(owner,"owner_order_overview($1)",[id]),/suspended/);
+  });
+
+  test("owner reports use local completion and delivery dates while retaining role and plan checks", async () => {
+    const id = await call(owner,"onboard_business($1,$2)",[randomUUID(),enrollment]);
+    const reports = (actor, days) => call(actor,"owner_business_reports($1,$2)",[id,days]);
+    await assert.rejects(reports(owner,7),/range/);
+    await plan(id,"business");
+    const { rows: [order] } = await db().query(`
+      insert into queue_private.service_orders (business_id,customer_name,customer_phone,customer_fingerprint,
+        description,workflow_id,stage,created_at,completed_at,promised_date,timezone,due_at,estimate_paise,advance_paise)
+      select $1,'Returning customer','+919000000011',queue_private.phone_fingerprint('919000000011'),
+       'Fitting',w.id,s.position,now()-interval '20 days',now(),
+       current_date,'Asia/Kolkata',now()+interval '1 day',50000,0
+      from (select queue_private.order_workflow($1,'Boutique & Tailoring') as id) w
+       join queue_private.order_stages s on s.workflow_id=w.id and s.kind='complete' returning id,customer_fingerprint
+    `,[id]);
+    await db().query("insert into queue_private.notify_contacts(business_id,fingerprint,phone) values ($1,$2,'+919000000011')",
+      [id,order.customer_fingerprint]);
+    await db().query(`
+      insert into queue_private.notify_deliveries (business_id,fingerprint,order_id,event_type,event_key,channel,
+        template,reference,created_at,scheduled_at,status,sent_at,delivered_at,failed_at,last_error)
+      values ($1,$2,$3,'order_created',1,'whatsapp','boutique.order_created','SO-test',now()-interval '20 days',
+       now()-interval '20 days','delivered',now()-interval '1 day',now(),null,null),
+       ($1,$2,$3,'order_created',2,'whatsapp','boutique.order_created','SO-test',now()-interval '20 days',
+       now()-interval '20 days','dead_letter',null,null,now(),'Submission unconfirmed'),
+       ($1,$2,$3,'order_created',3,'whatsapp','boutique.order_created','SO-test',now(),now(),'sandbox',null,null,null,null)
+    `,[id,order.customer_fingerprint,order.id]);
+    const analyst=await person(),operator=await person();
+    await db().query("insert into queue_private.staff(business_id,user_id,role) values ($1,$2,'analyst'),($1,$3,'operator')",
+      [id,analyst,operator]);
+    const d=ownerReports.parse(await reports(analyst,2));
+    assert.deepEqual(d.order_activity.trend.map(day => [day.received,day.completed]),[[0,0],[0,1]]);
+    assert.equal(d.order_activity.average_hours,480);
+    assert.deepEqual(d.notification_trend.map(day => [day.sent,day.delivered,day.failed,day.unknown]),[[1,0,0,0],[0,1,0,1]]);
+    assert.equal(d.order_activity.status.complete,0);
+    assert.equal((await call(owner,"owner_order_overview($1)",[id])).activity.length,7);
+    assert.equal((await call(operator,"owner_order_overview($1)",[id])).activity,null);
+    await assert.rejects(reports(operator,2),/access/);
+    await assert.rejects(reports(guest,2),/access/);
+    await assert.rejects(reports(owner,91),/range/);
   });
   test("order hours are optional and queue-only fields are enforced atomically", async () => {
     const create = details => call(owner,"onboard_business($1,$2)",[randomUUID(),details]);

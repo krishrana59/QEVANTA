@@ -13,6 +13,10 @@ const require = createRequire(import.meta.url);
 const productionAdmin = process.argv.includes("--production-admin");
 const productionNavigation = productionAdmin || process.argv.includes("--production-navigation");
 const adminPreview = process.argv.includes("--admin-preview");
+const ownerPreview = process.argv.includes("--owner-preview");
+const ownerRedesign = process.argv.includes("--owner-redesign");
+const staticExport = ownerPreview && process.env.OWNER_PREVIEW_EXPORT_DIR
+  ? path.resolve(process.env.OWNER_PREVIEW_EXPORT_DIR) : "out";
 const productionSite = "https://www.qevanta.in";
 const productionSupabase = "https://xwaomlggrhfsvqjfldlt.supabase.co";
 const postgrest = process.env.POSTGREST_BIN || "postgrest";
@@ -72,12 +76,12 @@ function localRequest(url, options = {}) {
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  if (adminPreview) {
-    const html = await fs.readFile("out/admin/index.html", "utf8");
+  if (adminPreview || ownerPreview || ownerRedesign) {
+    const html = await fs.readFile(path.join(staticExport, adminPreview ? "admin/index.html" : "owner/index.html"), "utf8");
     const assets = [...html.matchAll(/<script[^>]+src="(\/_next\/static\/[^"]+\.js)"/g)];
-    const js = (await Promise.all(assets.map(([,asset]) => fs.readFile(path.join("out",asset),"utf8")))).join("");
+    const js = (await Promise.all(assets.map(([,asset]) => fs.readFile(path.join(staticExport,asset),"utf8")))).join("");
     assert.ok(js.includes("http://127.0.0.1:45822") && js.includes("local-fixture") && !js.includes(productionSupabase),
-      "Build with the isolated local Supabase URL and fixture key before starting the admin preview.");
+      "Build with the isolated local Supabase URL and fixture key before starting the preview.");
   }
   const buyer = crypto.randomUUID();
   const pw = crypto.randomUUID(),
@@ -101,7 +105,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   });
   let pg, rest, web, proxy, browser, worker;
   const errors = [];
-  function session(id, phone, email = "", anonymous = false) {
+  function session(id, phone, email = "", anonymous = false, signingKey = secret) {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       is_anonymous: anonymous,
@@ -122,7 +126,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const jwt =
       header +
       "." +
-      crypto.createHmac("sha256", secret).update(header).digest("base64url");
+      crypto.createHmac("sha256", signingKey).update(header).digest("base64url");
     return {
       access_token: jwt,
       token_type: "bearer",
@@ -173,6 +177,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         PGRST_SERVER_HOST: "127.0.0.1",
         PGRST_SERVER_PORT: "45823",
         PGRST_JWT_SECRET: secret,
+        PGRST_JWT_SECRET_IS_BASE64: "false",
       },
       stdio: "ignore",
     });
@@ -220,6 +225,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       legacySession = session(owner, "", "", true),
       customerSession = session(customer, "919999999981"),
       buyerSession = session(buyer, "", "buyer@example.test");
+    const staleOwnerSession = session(owner, "", "owner@example.test", false, crypto.randomBytes(32));
+    const refreshSessions = new Map();
+    function issueEmailSession(account) {
+      const fresh = session(account.user.id, "", account.user.email);
+      refreshSessions.set(fresh.refresh_token, fresh);
+      return fresh;
+    }
     proxy = http.createServer(async (req, res) => {
       const cors = {
         "access-control-allow-origin": base,
@@ -239,6 +251,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const input = JSON.parse(body.toString() || "{}");
         const path = new URL(req.url,base);
         const json = (status, data) => res.writeHead(status,{...cors,"content-type":"application/json"}).end(JSON.stringify(data));
+        if (path.pathname === "/auth/v1/token" && path.searchParams.get("grant_type") === "refresh_token") {
+          const previous = refreshSessions.get(input.refresh_token);
+          if (!previous) return json(400,{code:"refresh_token_not_found",msg:"Session expired"});
+          refreshSessions.delete(input.refresh_token);
+          return json(200,issueEmailSession(previous));
+        }
         if (path.pathname === "/auth/v1/signup" && req.method === "POST" && !input.email && !input.phone) {
           const id = crypto.randomUUID();
           await pg.query("insert into auth.users(id) values($1)",[id]);
@@ -267,7 +285,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           res.writeHead(400, {...cors, "content-type":"application/json"}).end(JSON.stringify({msg:"Invalid verification code"}));
           return;
         }
-        const payload = req.url.includes("verify") ? (input.email === "buyer@example.test" ? buyerSession : ownerSession) : {};
+        const payload = req.url.includes("verify") ? issueEmailSession(input.email === "buyer@example.test" ? buyerSession : ownerSession) : {};
         res
           .writeHead(200, { ...cors, "content-type": "application/json" })
           .end(JSON.stringify(payload));
@@ -285,7 +303,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           { method: req.method, headers, body: body || undefined },
         );
         const text = await response.text();
-        if (response.status >= 400 && !(
+        const expectedStaleSession = response.status === 401 && req.url === "/rest/v1/rpc/tenant_workspaces"
+          && headers.authorization === "Bearer " + staleOwnerSession.access_token;
+        if (response.status >= 400 && !expectedStaleSession && !(
           (response.status === 401 || response.status === 403) && req.url === "/rest/v1/rpc/platform_admin_read"))
           errors.push("RPC returned " + response.status + " for " + req.url);
         res
@@ -312,7 +332,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         "--bind",
         "127.0.0.1",
         "--directory",
-        "out",
+        staticExport,
       ],
       { windowsHide: true, stdio: "ignore" },
     );
@@ -326,21 +346,42 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       } catch {}
       await wait(250);
     }
-    if (adminPreview) {
-      await pg.query("insert into queue_private.platform_admins values ($1)", [buyer]);
-      const [boutique,alterations]=await seedAdminPreview(pg,ownerSession);
-      await seedAdminHistory(pg,buyer,boutique,alterations);
-      console.log("Local admin preview: " + base + "/admin/ (buyer@example.test, fixture code 123456)");
-      await new Promise(resolve => {
-        process.once("SIGINT", resolve);
-        process.once("SIGTERM", resolve);
-      });
+    if (adminPreview || ownerPreview) {
+      const [boutique, alterations] = await seedAdminPreview(pg, ownerSession);
+      if (ownerPreview) {
+        await seedOwnerPreview(pg, owner, boutique);
+        console.log("Local owner preview: " + base + "/owner/?business=" + boutique + " (owner@example.test, fixture code 123456)");
+      } else {
+        await pg.query("insert into queue_private.platform_admins values ($1)", [buyer]);
+        await seedAdminHistory(pg,buyer,boutique,alterations);
+        console.log("Local admin preview: " + base + "/admin/ (buyer@example.test, fixture code 123456)");
+      }
+      // Keep the fixture's status current without starting delivery processing.
+      const previewHeartbeat = ownerPreview ? setInterval(() => {
+        void pg.query("select public.report_boutique_whatsapp_worker(id,'sandbox') from unnest($1::uuid[]) id",
+          [[boutique, alterations]]).catch(error => console.error("Local preview heartbeat:", error.message));
+      }, 45000) : undefined;
+      try {
+        await new Promise(resolve => {
+          process.once("SIGINT", resolve);
+          process.once("SIGTERM", resolve);
+        });
+      } finally {
+        clearInterval(previewHeartbeat);
+      }
       return;
     }
     browser = await chromium.launch({
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       headless: true,
     });
+    if (ownerRedesign) {
+      const [boutique,, salon] = await seedAdminPreview(pg, ownerSession);
+      await seedOwnerPreview(pg, owner, boutique);
+      await checkOwnerRedesign(browser, base, boutique, salon, staleOwnerSession);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (productionAdmin || process.argv.includes("--super-admin")) {
       await checkAdmin(browser, productionAdmin ? productionSite : base, pg, ownerSession, buyerSession, buyer);
       assert.deepEqual(errors, []);
@@ -437,22 +478,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByLabel("Public address").fill("7 Market Street");
     await o.getByLabel("Business contact phone").fill("+919876543210");
     await o.getByRole("button",{name:"Create workspace"}).click();
-    await o.getByRole("heading",{name:"Willow Studio"}).waitFor();
+    await o.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
     assert.equal(await o.getByRole("link",{name:"Live Queue"}).count(),0);
     assert.equal(await o.getByRole("navigation",{name:"Main navigation"}).count(),0);
     assert.equal(await o.getByText("Phase 1 demo",{exact:true}).count(),0);
     assert.equal(await o.getByText(/Test billing/).count(),0);
     await o.getByRole("heading", { name: "Recent orders" }).waitFor();
-    await o.getByText("No orders yet.", { exact: true }).waitFor();
+    await o.getByText("New orders will appear here.", { exact: true }).waitFor();
     const menu = o.getByRole("button", { name: "Menu", exact: true });
-    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    assert.equal(await o.getByRole("dialog", { name: "Business menu" }).count(), 0);
     await menu.click();
     const boutiqueNav = o.getByRole("navigation", { name: "Business navigation" });
     assert.deepEqual(await boutiqueNav.getByRole("link").allTextContents(),
       ["Dashboard", "Orders", "Notifications", "Settings"]);
     assert.equal(await boutiqueNav.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current"), "page");
-    await menu.click();
-    await o.getByRole("link",{name:"Customer website"}).click();
+    await o.keyboard.press("Escape");
+    assert.equal(await o.getByRole("link", { name: /Customer website|Register another business/i }).count(), 0);
+    await o.goto(base + "/?site=customer");
     await o.waitForURL(base + "/?site=customer");
     assert.equal(await o.getByRole("navigation",{name:"Main navigation",includeHidden:true}).count(), 0);
     await o.goto(base + "/discover/");
@@ -485,18 +527,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await Promise.all([linkPage.waitForResponse(r => r.url().includes("/auth/v1/otp") && r.ok()),resend.click()]);
     await otp.fill("123456");
     await linkPage.getByRole("button",{name:"Verify OTP"}).click();
-    await linkPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
-    await linkPage.locator(".owner-account summary").click();
+    await linkPage.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+    await openOwnerAccount(linkPage);
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
-    await linkPage.locator(".owner-account summary").click();
+    await linkPage.getByRole("button", { name: "Close account" }).click();
     await linkPage.reload();
-    await linkPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
-    await linkPage.locator(".owner-account summary").click();
+    await linkPage.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+    await openOwnerAccount(linkPage);
     await linkPage.getByText(/Verified email: owner@example.test/).waitFor();
-    await linkPage.locator(".owner-account summary").click();
+    await linkPage.getByRole("button", { name: "Close account" }).click();
     await linkPage.goto(base+"/owner/orders/");
-    await linkPage.getByRole("heading", {name:"Willow Studio"}).waitFor();
-    await linkPage.locator(".owner-account summary").click();
+    await linkPage.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+    await openOwnerAccount(linkPage);
     await linkPage.getByRole("button",{name:"Sign out"}).click();
     await linkPage.getByLabel("Business email").waitFor();
     await linkPage.reload();
@@ -517,10 +559,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await recover.getByLabel("Email code for owner@example.test").fill("654321");
     await recover.getByRole("button",{name:"Verify and Continue"}).click();
     await recover.waitForURL(base+"/owner/");
-    await recover.getByRole("heading", { name: "Willow Studio" }).waitFor();
-    await recover.locator(".owner-account summary").click();
+    await recover.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+    await openOwnerAccount(recover);
     await recover.getByText(/Verified email: owner@example.test/).waitFor();
-    await recover.locator(".owner-account summary").click();
+    await recover.getByRole("button", { name: "Close account" }).click();
     await recovery.close();
     const limited = await localContext(browser,{});
     const retry = await limited.newPage();
@@ -535,10 +577,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await retry.getByRole("button",{name:"I already have an email code"}).click();
     await retry.getByLabel("Email code for owner@example.test").fill("123456");
     await retry.getByRole("button",{name:"Verify OTP"}).click();
-    await retry.getByRole("heading", { name: "Willow Studio" }).waitFor();
-    await retry.locator(".owner-account summary").click();
+    await retry.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+    await openOwnerAccount(retry);
     await retry.getByText(/Verified email: owner@example.test/).waitFor();
-    await retry.locator(".owner-account summary").click();
+    await retry.getByRole("button", { name: "Close account" }).click();
     await limited.close();
 
     await clickBusinessNav(o, "Settings");
@@ -548,9 +590,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await o.getByText("Contact, pickup and order settings saved.").waitFor();
     await tick();
     await clickBusinessNav(o, "Notifications");
-    await o
-      .getByRole("button", { name: "Notification settings & delivery" })
-      .click();
+    await o.getByRole("heading", { name: "Delivery history" }).waitFor();
     await o.getByRole("checkbox", { name: /WhatsApp/ }).check();
     await o.getByRole("button", { name: "Save notification settings" }).click();
     const preview = await localContext(browser, {
@@ -715,13 +755,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       .click();
     await o.getByText("Collected", { exact: true }).first().waitFor();
     await clickBusinessNav(o, "Dashboard");
-    await o.locator(".business-metrics").getByText("Completed", { exact: true }).waitFor();
-    assert.equal(await o.locator(".business-metrics > div").filter({ hasText: "Completed" }).locator("dd").innerText(), "1");
+    await o.locator(".owner-metrics").getByText("Completed orders", { exact: true }).waitFor();
+    assert.equal(await o.locator(".owner-metric").filter({ hasText: "Completed orders" }).locator("dd").innerText(), "1");
     await o.getByRole("link", { name: /^View order SO-/ }).first().click();
     await o.getByRole("button", { name: "Back to orders" }).waitFor();
     await o.getByRole("button", { name: "Back to orders" }).click();
     await o.getByLabel("Search ID, customer name or phone").fill("9999999982");
-    await o.getByLabel("Order group").selectOption("completed");
+    await o.getByRole("group", { name: "Quick order filters" }).getByRole("button", { name: "Completed", exact: true }).click();
+    await o.waitForURL(url => url.searchParams.get("bucket") === "completed");
     await o.getByRole("button", { name: "Apply filters" }).click();
     await o.getByRole("button", { name: "Manage order" }).waitFor();
     for (const width of [320, 768, 1440]) {
@@ -795,7 +836,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const state = await page.evaluate(() => ({
           restoringSession: document.body.innerText.includes("Restoring session"),
           ownerLoginVisible: !!document.querySelector("input[type=email]"),
-          workspaceVisible: !!document.querySelector(".business-sidebar-header"),
+          workspaceVisible: !!document.querySelector(".owner-topbar"),
           accessDenied: !!document.querySelector('[role=alert]'),
           localSessionPresent: Object.keys(localStorage).some(key => /^sb-.*-auth-token$/.test(key)),
         })).catch(() => null);
@@ -837,15 +878,16 @@ async function checkPilotControls(browser,base,pg,ownerSession,order,verifyNavig
     } else {
       await page.goto(base+"/owner/?business="+order.business_id+"&view=notifications");
     }
-    const pilot = page.getByRole("region",{name:"WhatsApp pilot",exact:true});
-    await pilot.getByRole("heading",{name:"WhatsApp pilot",exact:true}).waitFor();
-    assert.equal(await page.getByRole("button",{name:"Notification settings & delivery"}).getAttribute("aria-expanded"),"false");
-    assert.equal(await pilot.getByRole("heading").evaluate(el=>el.getBoundingClientRect().top<innerHeight),true);
+    const pilot = page.getByRole("region",{name:"WhatsApp Automation",exact:true});
+    await pilot.getByRole("heading",{name:"WhatsApp Automation",exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Delivery history",exact:true}).waitFor();
+    assert.equal(await pilot.getByRole("heading",{name:"WhatsApp Automation",exact:true}).evaluate(el=>el.getBoundingClientRect().top<innerHeight),true);
     await pilot.getByLabel("Consented order number").fill(String(order.order_no));
     await pilot.getByRole("button",{name:"Authorize recipient",exact:true}).click();
     await pilot.getByText("Authorized from SO-"+order.order_no).waitFor();
-    await pilot.getByRole("button",{name:"Pause WhatsApp pilot",exact:true}).click();
-    await pilot.getByText("Pilot paused",{exact:true}).waitFor();
+    await pilot.getByRole("button",{name:"Pause WhatsApp updates",exact:true}).click();
+    await pilot.getByRole("button",{name:"Confirm pause",exact:true}).click();
+    await pilot.getByText("Paused",{exact:true}).waitFor();
     await pilot.getByRole("button",{name:"Revoke recipient from SO-"+order.order_no,exact:true}).click();
     await pilot.getByText("No recipients authorized.",{exact:true}).waitFor();
   } finally {
@@ -877,12 +919,12 @@ async function checkAutomaticPilot(browser,base,pg,ownerSession,shop) {
     await page.getByRole("button",{name:"Create order",exact:true}).click();
     await page.getByText("Order created.",{exact:true}).waitFor();
     await page.goto(base+"/owner/?business="+shop+"&view=notifications");
-    const pilot=page.getByRole("region",{name:"WhatsApp pilot",exact:true});
+    const pilot=page.getByRole("region",{name:"WhatsApp Automation",exact:true});
     await pilot.getByText("Authorized from SO-2",{exact:true}).waitFor();
-    await pilot.getByText(/0 of 20 send attempts used today/).waitFor();
-    await pilot.getByText("Sandbox · recorded only",{exact:true}).waitFor();
+    await pilot.getByText("20 attempts left today",{exact:true}).waitFor();
+    await pilot.getByText("Sandbox · no messages sent",{exact:true}).waitFor();
     assert.equal(await pilot.getByLabel("Consented order number").count(),0);
-    await page.getByRole("button",{name:"Notification settings & delivery"}).click();
+    await page.getByRole("heading",{name:"Delivery history",exact:true}).waitFor();
     await page.getByRole("button",{name:"Save notification settings"}).waitFor();
     assert.equal(await page.getByLabel("Arrival buffer (minutes)").count(),0);
     await pg.query(`update queue_private.notify_deliveries set status='failed',failed_at=now()
@@ -891,7 +933,7 @@ async function checkAutomaticPilot(browser,base,pg,ownerSession,shop) {
       values($1,(now() at time zone 'Asia/Kolkata')::date,20,2000,1)`,[shop]);
     await page.reload();
     await pilot.getByRole("alert").filter({hasText:"WhatsApp delivery failures need review"}).waitFor();
-    await pilot.getByRole("alert").filter({hasText:"A pilot limit blocked 1 messages today"}).waitFor();
+    await pilot.getByRole("alert").filter({hasText:"1 message was blocked by a sending limit today."}).waitFor();
   } finally {
     await context.close();
   }
@@ -994,6 +1036,49 @@ async function seedAdminHistory(pg,actor,boutique,alterations) {
     await pg.query("rollback");
     throw error;
   }
+}
+
+async function seedOwnerPreview(pg, owner, boutique) {
+  await pg.query(`
+    with sample as (
+      select id,workflow_id,row_number() over(order by order_no desc)::int as ix
+      from queue_private.service_orders where business_id=$1
+    ), scheduled as (
+      select sample.*, (now() at time zone 'Asia/Kolkata')::date as today,
+        case when ix%9=0 then -2 else 1+(ix-1)%6 end as days,
+        case when ix%4=0 then 'complete' when ix%4=1 then 'ready' else 'working' end as status_kind
+      from sample
+    )
+    update queue_private.service_orders o set
+       customer_name=(array['Meera K.','Aarav S.','Nisha B.','Riya M.','Kabir P.','Anika R.'])[(s.ix-1)%6+1],
+       description=(array['Linen trousers hem','Sage kurta stitching','Blouse fitting and alterations','Jacket sleeve adjustment',
+         'Custom cotton kurta','Wedding outfit fitting'])[(s.ix-1)%6+1],
+       promised_date=s.today+s.days,promised_time=time '17:30',
+       due_at=(s.today+s.days+time '17:30') at time zone 'Asia/Kolkata',
+       stage=(select min(st.position) from queue_private.order_stages st where st.workflow_id=s.workflow_id and st.kind::text=s.status_kind),
+       completed_at=case when s.status_kind='complete' then now() end,
+       estimate_paise=75000+s.ix%10*25000,advance_paise=25000+s.ix%4*10000
+    from scheduled s where o.id=s.id`,[boutique]);
+  await pg.query(`
+    update queue_private.service_orders o set customer_name='Aadi Oldest',completed_at=null,
+      promised_date=((now()+interval '10 minutes') at time zone 'Asia/Kolkata')::date,
+      promised_time=((now()+interval '10 minutes') at time zone 'Asia/Kolkata')::time,
+      due_at=now()+interval '10 minutes',
+      stage=(select min(s.position) from queue_private.order_stages s where s.workflow_id=o.workflow_id and s.kind='working')
+    where o.id=(select id from queue_private.service_orders where business_id=$1 order by order_no limit 1)`,[boutique]);
+  await pg.query(`
+    insert into queue_private.order_status_history(order_id,workflow_id,stage,recorded_at)
+    select o.id,o.workflow_id,s.position,o.created_at+s.position*interval '30 minutes'
+    from queue_private.service_orders o join queue_private.order_stages s on s.workflow_id=o.workflow_id
+    where o.business_id=$1 and s.position<=o.stage on conflict do nothing`,[boutique]);
+  await pg.query(`
+    insert into queue_private.order_promises(order_id,revision,promised_date,promised_time,due_at,recorded_at)
+    select id,1,promised_date,promised_time,due_at,created_at from queue_private.service_orders
+    where business_id=$1 on conflict do nothing`,[boutique]);
+  await pg.query(`
+    insert into queue_private.whatsapp_pilot_recipients(business_id,fingerprint,source_order,authorized_by)
+    select business_id,customer_fingerprint,id,$2 from queue_private.service_orders where business_id=$1
+    order by order_no desc limit 1`,[boutique,owner]);
 }
 
 async function checkAdmin(browser,base,pg,ownerSession,adminSession,adminId) {
@@ -1253,21 +1338,163 @@ async function checkLanding(browser, base) {
   }
 }
 
+async function openOwnerMenu(page) {
+  await page.locator(".owner-topbar").waitFor();
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  if (await menu.isVisible() && !await page.getByRole("dialog", { name: "Business menu" }).isVisible())
+    await menu.click();
+}
+
 async function clickBusinessNav(page, name) {
-  await page.locator(".business-sidebar-header").waitFor();
-  const toggle = page.getByRole("button", { name: "Menu", exact: true });
-  const nav = page.getByRole("navigation", { name: "Business navigation" });
-  if (await toggle.isVisible() && await toggle.getAttribute("aria-expanded") === "false")
-    await toggle.click();
-  await nav.getByRole("link", { name, exact: true }).click();
+  await openOwnerMenu(page);
+  await page.getByRole("navigation", { name: "Business navigation" })
+    .getByRole("link", { name, exact: true }).click();
+}
+
+async function openOwnerAccount(page) {
+  await openOwnerMenu(page);
+  await page.getByRole("button", { name: "Account", exact: true }).click();
+  await page.getByRole("dialog", { name: "Account" }).waitFor();
+}
+
+async function checkOwnerRedesign(browser, base, boutique, salon, staleSession) {
+  const context = await localContext(browser, { viewport: { width: 1440, height: 920 } });
+  const page = await context.newPage();
+  await page.addInitScript(session => {
+    if (sessionStorage.getItem("fixture-stale-session-installed")) return;
+    sessionStorage.setItem("fixture-stale-session-installed", "1");
+    localStorage.setItem("sb-127-auth-token", JSON.stringify(session));
+  }, staleSession);
+  const problems = [];
+  page.on("pageerror", error => problems.push(error.message));
+  try {
+    const rejected = page.waitForResponse(r => r.url().endsWith("/rpc/tenant_workspaces") && r.status() === 401);
+    await page.goto(base + "/owner/?business=" + boutique);
+    assert.equal((await (await rejected).json()).code, "PGRST301");
+    const login = page.getByRole("region", { name: "Owner sign-in" });
+    await login.getByRole("heading", { name: "Welcome back" }).waitFor();
+    assert.equal(await page.getByText(/No suitable key or wrong key type/i).count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("sb-127-auth-token")), null);
+    await login.getByLabel("Business email").fill("owner@example.test");
+    await login.getByRole("button", { name: "Request email code" }).click();
+    await login.getByRole("heading", { name: "Check your inbox" }).waitFor();
+    await login.getByLabel("Email code for owner@example.test").fill("123456");
+    await login.getByRole("button", { name: "Verify OTP" }).click();
+    await page.getByRole("table", { name: "Recent orders" }).getByText("Meera K.").waitFor();
+    assert.equal(await page.getByRole("link", { name: /^View order SO-/ }).first()
+      .evaluate(link => getComputedStyle(link).whiteSpace), "nowrap");
+    await page.getByRole("link", { name: /Aadi Oldest/ }).waitFor();
+    const quick = page.getByRole("group", { name: "Quick order filters" });
+    for (const [name, filter] of [["Pending orders", "Pending"], ["Completed orders", "Completed"],
+      ["Ready for delivery", "Ready"], ["Overdue orders", "Overdue"]]) {
+      await page.getByRole("link", { name, exact: true }).click();
+      await quick.getByRole("button", { name: filter, exact: true, pressed: true }).waitFor();
+      await page.locator(".owner-page-heading").getByRole("link", { name: "New Order" }).waitFor();
+      await clickBusinessNav(page, "Dashboard");
+    }
+    await page.getByRole("heading", { name: "WhatsApp updates" }).waitFor();
+    assert.equal(await page.getByRole("link", { name: /Customer website|Register another business/i }).count(), 0);
+    assert.equal(await page.locator(".owner-metric").count(), 4);
+    const widths = await page.locator(".owner-metric").evaluateAll(cards => cards.map(card => card.getBoundingClientRect().width));
+    assert.ok(Math.max(...widths) - Math.min(...widths) < 1);
+    const theme = page.getByRole("button", { name: "Light mode" });
+    await theme.click();
+    await page.reload();
+    await page.getByRole("table", { name: "Recent orders" }).waitFor();
+    const previousRefresh = await page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem("sb-127-auth-token"));
+      saved.expires_at = Math.floor(Date.now() / 1000) - 60;
+      localStorage.setItem("sb-127-auth-token", JSON.stringify(saved));
+      return saved.refresh_token;
+    });
+    const refreshed = page.waitForResponse(r => r.url().includes("grant_type=refresh_token") && r.ok());
+    await page.reload();
+    await refreshed;
+    await page.getByRole("table", { name: "Recent orders" }).waitFor();
+    assert.notEqual(await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("sb-127-auth-token")).refresh_token), previousRefresh);
+    assert.equal(await theme.getAttribute("aria-pressed"), "true");
+    await theme.click();
+    const sections = [["Dashboard", "Recent orders"], ["Orders", "Service orders"], ["Analytics", "Order activity"],
+      ["Notifications", "Delivery history"], ["Settings", "Business information"]];
+    for (const width of [320, 390, 768, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 920 });
+      for (const [area, title] of sections) {
+        await clickBusinessNav(page, area);
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), area + " overflow at " + width);
+        if (area === "Settings") {
+          const qr = page.getByLabel("QR code for Threadline Boutique");
+          assert.ok(await qr.evaluate(canvas => {
+            const box = canvas.getBoundingClientRect();
+            return box.width >= 150 && Math.abs(box.width - box.height) < 1;
+          }), "Square, readable QR at " + width);
+          assert.equal(await page.getByRole("link", { name: "Open business page" }).count(), 1);
+        }
+      }
+    }
+    await clickBusinessNav(page, "Orders");
+    await page.getByLabel("Sort matching orders").selectOption("customer");
+    const list = page.getByRole("table", { name: "Service orders" });
+    await list.getByRole("row").nth(1).getByText("Aadi Oldest").waitFor();
+    await page.getByRole("navigation", { name: "Order pages" }).getByRole("button", { name: "Next page" }).click();
+    await page.getByText(/Page 2 of 5/).waitFor();
+    assert.equal(await list.getByText("Aadi Oldest", { exact: true }).count(), 0);
+    await page.getByLabel("Sort matching orders").selectOption("newest");
+    await page.getByText(/Page 1 of 5/).waitFor();
+    await list.getByRole("row").nth(1).getByText("Meera K.").waitFor();
+    await page.getByLabel("Search ID, customer name or phone").fill("Meera");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await list.getByText("Meera K.").first().waitFor();
+    assert.equal(await list.getByText("Aarav S.", { exact: true }).count(), 0);
+    await list.getByRole("button", { name: "Manage order" }).first().click();
+    await page.getByRole("heading", { name: "Progress timeline" }).waitFor();
+    await page.getByRole("button", { name: "Back to orders" }).click();
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await page.getByText(/Page 1 of 5/).waitFor();
+    assert.equal(await page.getByLabel("Search ID, customer name or phone").inputValue(), "");
+    await page.getByRole("link", { name: "New Order", exact: true }).click();
+    const consent = page.getByRole("checkbox", { name: /Customer agrees to WhatsApp updates/ });
+    await consent.waitFor();
+    assert.equal(await consent.isChecked(), false);
+    await clickBusinessNav(page, "Notifications");
+    await page.getByRole("progressbar", { name: "Daily sending allowance" }).waitFor();
+    await page.getByText("52 attempts left today", { exact: true }).waitFor();
+    const historyPages = page.getByRole("navigation", { name: "Delivery history pages" });
+    await historyPages.getByRole("button", { name: "Next page" }).click();
+    await historyPages.getByText(/^Page 2 of/).waitFor();
+    assert.equal(await page.getByText(/Monthly budget reserved/).count(), 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openOwnerAccount(page);
+    await page.getByLabel("Switch business").selectOption(salon);
+    await page.waitForURL(url => url.searchParams.get("business") === salon);
+    await page.locator(".owner-topbar").getByText("Studio Eight Salon", { exact: true }).waitFor();
+    await clickBusinessNav(page, "Services");
+    await page.getByRole("heading", { name: "Queue settings", exact: true }).waitFor();
+    await clickBusinessNav(page, "Token History");
+    await page.getByRole("heading", { name: /^Token history ·/ }).waitFor();
+    await openOwnerAccount(page);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await login.getByRole("heading", { name: "Welcome back" }).waitFor();
+    assert.deepEqual(problems, []);
+    console.log("Verified owner redesign at five widths, including OTP, themes, orders, settings, WhatsApp and category switching.");
+  } catch (error) {
+    console.error("Owner redesign at", page.url(), "header:", await page.locator(".owner-topbar").allTextContents(),
+      "open dialogs:", await page.locator("dialog[open]").evaluateAll(dialogs => dialogs.map(dialog => dialog.getAttribute("aria-label") ?? dialog.getAttribute("aria-labelledby"))),
+      "alerts:", await page.getByRole("alert").allTextContents(), "runtime:", problems);
+    throw error;
+  } finally {
+    await context.close();
+  }
 }
 
 async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) {
   await ownerPage.setViewportSize({ width: 390, height: 844 });
   await ownerPage.goto(base + "/owner/register/");
   await ownerPage.waitForURL(base + "/owner/");
-  await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
-  await ownerPage.getByRole("link", { name: "Register another business" }).click();
+  await ownerPage.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
+  assert.equal(await ownerPage.getByRole("link", { name: "Register another business" }).count(), 0);
+  await ownerPage.goto(base + "/owner/register/?new=1");
   for (const [label, value] of Object.entries({
     "Business name": "Elm Salon",
     "Owner name": "Mira",
@@ -1280,13 +1507,13 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   }))
     await ownerPage.getByLabel(label, { exact: true }).fill(value);
   await ownerPage.getByRole("button", { name: "Create workspace" }).click();
-  await ownerPage.getByRole("heading", { name: "Elm Salon" }).waitFor();
+  await ownerPage.locator(".owner-topbar").getByText("Elm Salon",{exact:true}).waitFor();
   await ownerPage.getByRole("heading", { name: "Recent queue activity" }).waitFor();
   const salonMenu = ownerPage.getByRole("button", { name: "Menu", exact: true });
   await salonMenu.click();
   assert.deepEqual(await ownerPage.getByRole("navigation", { name: "Business navigation" })
     .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Notifications", "Settings"]);
-  await salonMenu.click();
+  await ownerPage.keyboard.press("Escape");
   await clickBusinessNav(ownerPage, "Settings");
   await ownerPage.getByText("Business plan",{exact:true}).click();
   await ownerPage
@@ -1294,7 +1521,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
     .click();
 
   const href = await ownerPage
-    .getByRole("link", { name: "Preview public page" })
+    .getByRole("link", { name: "Open business page" })
     .getAttribute("href");
   await clickBusinessNav(ownerPage, "Analytics");
   await ownerPage.getByText("No activity in this period.").waitFor();
@@ -1319,13 +1546,14 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   );
   assert.deepEqual(violations, []);
   assert.equal(await ownerPage.getByText(/^Staff/).count(), 0);
-  const switcher = ownerPage.getByLabel("Business workspace", { exact: true });
+  await openOwnerAccount(ownerPage);
+  const switcher = ownerPage.getByRole("dialog", { name: "Account" }).getByLabel("Switch business");
   const salon = await switcher.inputValue();
   const boutique = await switcher.locator("option", { hasText: "Willow Studio" }).getAttribute("value");
   await switcher.selectOption(boutique);
   await ownerPage.getByRole("link", { name: "New Order", exact: true }).waitFor();
   await ownerPage.reload();
-  await ownerPage.getByRole("heading", { name: "Willow Studio" }).waitFor();
+  await ownerPage.locator(".owner-topbar").getByText("Willow Studio",{exact:true}).waitFor();
   await ownerPage.getByRole("heading", { name: "Recent orders" }).waitFor();
   await pg.query("update queue_private.subscriptions set suspended=true where business_id=$1", [salon]);
   await ownerPage.goto(base + "/owner/?business=" + salon);
@@ -1342,21 +1570,21 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await pg.query("insert into public.business_owners values ($1,$2,$3)", [privateBusiness.id, adminId, crypto.randomUUID()]);
   await ownerPage.goto(base + "/owner/?business=" + privateBusiness.id);
   await ownerPage.getByRole("alert").filter({ hasText: "do not have access" }).waitFor();
-  assert.equal(await ownerPage.getByLabel("Business workspace").getByText("Private fixture shop").count(), 0);
+  await ownerPage.getByText("Account", { exact: true }).click();
+  assert.equal(await ownerPage.getByLabel("Switch business").getByText("Private fixture shop").count(), 0);
   assert.equal(await ownerPage.getByRole("heading", { name: "Recent orders" }).count(), 0);
   await ownerPage.goto(base);
   await ownerPage.waitForURL(base + "/owner/");
-  await ownerPage.getByLabel("Business workspace", { exact: true }).selectOption(salon);
+  await openOwnerAccount(ownerPage);
+  await ownerPage.getByRole("dialog", { name: "Account" }).getByLabel("Switch business").selectOption(salon);
   await clickBusinessNav(ownerPage, "Services");
-  await ownerPage.getByText("Queue settings & services",{exact:true}).waitFor();
+  await ownerPage.getByRole("heading", { name: "Queue settings", exact: true }).waitFor();
   await clickBusinessNav(ownerPage, "Live Queue");
   await ownerPage
     .getByRole("button", { name: "Open queue", exact: true })
     .click();
   await clickBusinessNav(ownerPage, "Notifications");
-  await ownerPage
-    .getByRole("button", { name: "Notification settings & delivery" })
-    .click();
+  await ownerPage.getByRole("heading", { name: "Delivery history" }).waitFor();
   await ownerPage.getByRole("checkbox", { name: /WhatsApp/ }).check();
   await ownerPage
     .getByRole("button", { name: "Save notification settings" })
@@ -1394,10 +1622,11 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   await ownerPage.getByRole("button", { name: /Call next/ }).click();
   await ownerPage.getByRole("button", { name: "Complete & next" }).click();
   await clickBusinessNav(ownerPage, "Dashboard");
-  await ownerPage.locator(".business-metrics").getByText("Completed tokens").waitFor();
-  assert.equal(await ownerPage.locator(".business-metrics > div").filter({ hasText: "Completed tokens" }).locator("dd").first().innerText(), "1");
+  await ownerPage.locator(".owner-metrics").getByText("Completed tokens").waitFor();
+  assert.equal(await ownerPage.locator(".owner-metric").filter({ hasText: "Completed tokens" }).locator("dd").first().innerText(), "1");
   await clickBusinessNav(ownerPage, "Token History");
-  await ownerPage.getByText(/Haircut · completed/).waitFor();
+  await ownerPage.getByRole("listitem").filter({ hasText: "Haircut" })
+    .getByText("completed", { exact: true }).waitFor();
   await clickBusinessNav(ownerPage, "Live Queue");
   await ownerPage.getByRole("button",{name:"Show QR code"}).click();
   const qrUrl = await ownerPage.getByRole("link",{name:"Open business page"}).getAttribute("href");

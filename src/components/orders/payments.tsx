@@ -78,84 +78,93 @@ export function PaymentSettings({ shop }: { shop: string }) {
   if (!r.data || r.error) return <ReadState {...r} retry={r.refresh} />;
   const d = r.data;
   return (
-    <section className="panel form-panel">
-      <h2>Payment Settings</h2>
-      {d.qr && <Qr data={d.qr} />}
-      <label>
-        Business UPI QR image
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={(e) => choose(e.target.files?.[0] ?? null)}
-        />
-      </label>
-      <button
-        className="button secondary"
-        disabled={a.busy || !file}
-        onClick={() =>
-          file &&
-          a.run(
-            "qr",
-            async () => {
-              await platform("save_upi_qr", {
-                shop,
-                image_data: await encodeQr(file),
-              });
-              r.refresh();
-            },
-            "Payment QR saved.",
-          )
-        }
-      >
-        Save QR
-      </button>
-      <h3>Revenue collections</h3>
-      <p>
-        Today {currency(d.today)} · This month {currency(d.month)} · All time{" "}
-        {currency(d.total)}
-      </p>
-      <small>Includes recorded advances and owner-confirmed payments.</small>
-      <h3>Awaiting Owner Verification</h3>
-      {!d.pending.length && <p>No payments awaiting verification.</p>}
-      {d.pending.map((p) => (
-        <article key={p.id} className="panel">
-          <strong>
-            SO-{p.order_no} · {p.name} · {currency(p.amount)}
-          </strong>
-          <p>UPI reference: {p.reference || "Not provided"}</p>
-          <p>
-            Check your UPI or bank statement and match this credit before
-            confirming.
-          </p>
-          <div className="inline-actions">
-            {[true, false].map((approve) => (
-              <button
-                key={String(approve)}
-                disabled={a.busy}
-                className="button secondary"
-                onClick={() =>
-                  a.run(
-                    [p.id, approve],
-                    async () => {
-                      await platform("review_upi_payment", {
-                        shop,
-                        payment: p.id,
-                        approve,
-                      });
-                      r.refresh();
-                    },
-                    approve ? "Payment confirmed." : "Payment rejected.",
-                  )
-                }
-              >
-                {approve ? "Confirm bank credit" : "Reject"}
-              </button>
-            ))}
-          </div>
-        </article>
-      ))}
-      <ResultMessage {...a} />
-    </section>
+    <div className="owner-settings-grid owner-payment-settings">
+      <section className="panel form-panel">
+        <h2>UPI payment QR</h2>
+        {d.qr && <Qr data={d.qr} />}
+        <label>
+          Business UPI QR image
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => choose(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        <button
+          className="button secondary"
+          disabled={a.busy || !file}
+          onClick={() =>
+            file &&
+            a.run(
+              "qr",
+              async () => {
+                await platform("save_upi_qr", {
+                  shop,
+                  image_data: await encodeQr(file),
+                });
+                r.refresh();
+              },
+              "Payment QR saved.",
+            )
+          }
+        >
+          Save QR
+        </button>
+      </section>
+      <section className="panel owner-report-details">
+        <h2>Received payments</h2>
+        <p>Recorded advances and owner-confirmed payments.</p>
+        <dl>
+          <div><dt>Today</dt><dd>{currency(d.today)}</dd></div>
+          <div><dt>This month</dt><dd>{currency(d.month)}</dd></div>
+          <div><dt>All time</dt><dd>{currency(d.total)}</dd></div>
+        </dl>
+      </section>
+      <section className="panel form-panel owner-payment-claims">
+        <h2>Awaiting owner verification</h2>
+        {!d.pending.length && <p>No payments awaiting verification.</p>}
+        {d.pending.map((p) => (
+          <article key={p.id} className="panel">
+            <strong>
+              SO-{p.order_no} · {p.name} · {currency(p.amount)}
+            </strong>
+            <p>UPI reference: {p.reference || "Not provided"}</p>
+            <p>
+              Check your UPI or bank statement and match this credit before
+              confirming.
+            </p>
+            <div className="inline-actions">
+              {[true, false].map((approve) => (
+                <button
+                  key={String(approve)}
+                  disabled={a.busy}
+                  className="button secondary"
+                  onClick={() =>
+                    a.run(
+                      [p.id, approve],
+                      async () => {
+                        await platform("review_upi_payment", {
+                          shop,
+                          payment: p.id,
+                          approve,
+                        });
+                        r.refresh();
+                      },
+                      approve ? "Payment confirmed." : "Payment rejected.",
+                    )
+                  }
+                >
+                  {approve ? "Confirm bank credit" : "Reject"}
+                </button>
+              ))}
+            </div>
+          </article>
+        ))}
+      </section>
+      <div className="owner-detail-feedback">
+        <ResultMessage {...a} />
+      </div>
+    </div>
   );
 }
 

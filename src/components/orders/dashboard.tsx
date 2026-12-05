@@ -7,13 +7,14 @@ import { PhoneAccess, useQueueSession } from "../live/session";
 import { useResource } from "../live/use-queue";
 import { LoadProblem } from "../live/queue-ui";
 import { CustomerContact } from "../customer-contact";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { OrderList } from "./order-list";
 import { Notifications } from "../notifications";
 import { CreateOrderForm } from "./create-order";
-import { NewOrderLink } from "../platform/dashboard-overview";
 import { dashboardUrl } from "../platform/dashboard-modules";
 import { OrderSettings } from "./settings";
+import { OwnerLoading } from "../platform/owner-ui";
+import { orderBuckets, type OrderBucket } from "@/lib/orders/model";
 export function OrderDashboard() {
   const { user, ready } = useQueueSession();
   return (
@@ -48,10 +49,13 @@ export function OrderDashboard() {
 export function OwnerOrders({ shop, view }: { shop: string; view: "orders" | "new" | "settings" }) {
   const r = useResource("order-workspaces", null, orderWorkspaces, false);
   const router = useRouter();
-  const order = useSearchParams().get("order");
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const order = params.get("order");
+  const bucket = orderBuckets.find(value => value === params.get("bucket")) ?? "all";
   const [created, setCreated] = useState<string | null>(null);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
-  if (!r.data) return <p role="status">Loading order workspace...</p>;
+  if (!r.data) return <OwnerLoading label="Loading order workspace…" />;
   const workspace = r.data.find(w => w.business_id === shop);
   if (!workspace || (view !== "orders" && !workspace.can_create))
     return <p role="alert">Order management is unavailable for this business.</p>;
@@ -62,11 +66,17 @@ export function OwnerOrders({ shop, view }: { shop: string; view: "orders" | "ne
     setCreated(id);
     router.replace(dashboardUrl(shop, "orders") + "&order=" + id);
   }} />;
+  function changeBucket(next: OrderBucket) {
+    const search = new URLSearchParams(params);
+    if (next === "all") search.delete("bucket");
+    else search.set("bucket", next);
+    router.replace(search.size ? pathname + "?" + search : pathname, { scroll: false });
+  }
+  const ordersUrl = dashboardUrl(shop, "orders");
   return <>
-    {!order && workspace.can_create && <div className="business-action"><NewOrderLink shop={shop} /></div>}
     {created && created === order && <p className="confirmation" role="status">Order created.</p>}
-    <OrderList key={order ?? shop} shop={shop} initialOrder={order}
-      onBackToOrders={order ? () => router.replace(dashboardUrl(shop, "orders")) : undefined}
+    <OrderList key={order ?? shop} shop={shop} initialOrder={order} activeBucket={bucket} onBucketChange={changeBucket}
+      onBackToOrders={order ? () => router.replace(bucket === "all" ? ordersUrl : ordersUrl + "&bucket=" + bucket) : undefined}
       boutiqueOwner={workspace.manager === true && workspace.category === "Boutique & Tailoring"}
       ownerPayments={workspace.manager !== false} />
   </>;

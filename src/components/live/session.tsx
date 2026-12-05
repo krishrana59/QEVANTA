@@ -11,6 +11,7 @@ import type { User } from "@supabase/supabase-js";
 import { liveConfigured, supabase } from "@/lib/supabase/client";
 import { OtpChallenge } from "./otp-challenge";
 import { RegistrationStep } from "../registration-step";
+import { ArrowRight, KeyRound, Mail } from "lucide-react";
 const Session = createContext<{ user: User | null; ready: boolean }>({
   user: null,
   ready: false,
@@ -29,11 +30,12 @@ export function QueueSession({ children }: { children: ReactNode }) {
   return <Session.Provider value={session}>{children}</Session.Provider>;
 }
 export const useQueueSession = () => useContext(Session);
-export function PhoneAccess({ emailLogin = false, customer = false, registration = false, existingAccountOnly = false }: {
+export function PhoneAccess({ emailLogin = false, customer = false, registration = false, existingAccountOnly = false, ownerLogin = false }: {
   emailLogin?: boolean;
   customer?: boolean;
   registration?: boolean;
   existingAccountOnly?: boolean;
+  ownerLogin?: boolean;
 }) {
   const { user, ready } = useQueueSession();
   const linking = !customer && emailLogin && !!user?.is_anonymous;
@@ -136,6 +138,56 @@ export function PhoneAccess({ emailLogin = false, customer = false, registration
     setCode("");
     setSent(false);
     setError("");
+  }
+
+  if (ownerLogin && !signedIn) {
+    const Icon = sent ? KeyRound : Mail;
+    return (
+      <form className="owner-login-form" onSubmit={submit}>
+        <span className="owner-auth-icon"><Icon size={23} aria-hidden /></span>
+        <h1>{sent ? "Check your inbox" : linking ? "Link your business email" : "Welcome back"}</h1>
+        <p>{sent ? <>Enter the six-digit code sent to <strong>{email.trim()}</strong>.</>
+          : "Sign in to manage your business. We’ll email you a one-time code."}</p>
+        {sent ? (
+          <label>
+            Email code for {email.trim()}
+            <input className="owner-code" key="code" required autoFocus inputMode="numeric"
+              autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000000"
+              value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} />
+          </label>
+        ) : (
+          <label>
+            Business email
+            <input key="email" type="email" required autoComplete="email" placeholder="you@yourshop.com"
+              value={email} onChange={event => setEmail(event.target.value)} />
+          </label>
+        )}
+        {challengeWidget}
+        {error && <p className="error-message" role="alert">{error}</p>}
+        <button className="button primary"
+          disabled={busy || captchaPending || (sent ? code.length !== 6 : wait > 0)}>
+          {busy ? "Please wait…" : sent ? "Verify OTP" : "Request email code"}
+          <ArrowRight size={17} aria-hidden />
+        </button>
+        {sent ? (
+          <div className="owner-auth-actions">
+            <button className="text-link" type="button" disabled={busy} onClick={changeEmail}>Change Email</button>
+            <button className="text-link" type="button" disabled={busy || wait > 0 || captchaPending}
+              onClick={event => submit(event, true)}>
+              Resend OTP{wait > 0 && ` (${wait}s)`}
+            </button>
+          </div>
+        ) : <>
+          {wait > 0 && <small role="status">Retry email requests in {wait} seconds.</small>}
+          <button className="owner-inline-link" type="button" disabled={busy} onClick={event => {
+            if (event.currentTarget.form?.reportValidity()) {
+              setError("");
+              setSent(true);
+            }
+          }}>I already have an email code</button>
+        </>}
+      </form>
+    );
   }
 
   if (registration && !signedIn) {

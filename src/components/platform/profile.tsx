@@ -299,8 +299,9 @@ export function ProfileEditor({
     );
   }
   return (
-    <details className="panel">
-      <summary>Edit public profile and hours</summary>
+    <section className="panel">
+      <h2>Business information</h2>
+      <p>Public contact details and opening hours.</p>
       <form onSubmit={save} className="form-panel">
         <ProfileFields p={p} queue={p.queue} />
         <button className="button secondary" disabled={a.busy}>
@@ -308,7 +309,7 @@ export function ProfileEditor({
         </button>
         <ResultMessage {...a} />
       </form>
-    </details>
+    </section>
   );
 }
 export function PublicShop() {

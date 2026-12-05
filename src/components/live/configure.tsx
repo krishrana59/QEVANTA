@@ -31,9 +31,9 @@ export function QueueSettings({
     });
   }
   return (
-    <details className="panel live-settings">
-      <summary>Queue settings & services</summary>
+    <div className="owner-settings-grid">
       <form className="form-panel panel" onSubmit={save}>
+        <h2>Queue settings</h2>
         <div className="form-pair">
           {[
             {
@@ -104,7 +104,8 @@ export function QueueSettings({
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </form>
-      <h3>Services</h3>
+      <section className="stack">
+      <h2>Service list</h2>
       {s.services.map((v) => (
         <ServiceForm
           key={v.id}
@@ -114,7 +115,8 @@ export function QueueSettings({
         />
       ))}
       <ServiceForm shop={s.business.id} refresh={refresh} />
-    </details>
+      </section>
+    </div>
   );
 }
 export function ServiceForm({

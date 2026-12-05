@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { getSupabasePublicConfig } from "./config";
 import { directorySchema, snapshotSchema } from "../queue/model";
-import type { OrderCommands, OrderFilters } from "../orders/model";
+import type { OrderCommands, OrderFilters, OrderSort } from "../orders/model";
 import type { NotificationCommands } from "../notifications";
 import type { PlatformArgs } from "../platform";
 type CommandArgs = OrderCommands &
@@ -80,6 +80,8 @@ type Database = {
         OrderFilters & { shop: string | null },
         unknown
       >;
+      owner_service_orders: RpcSpec<OrderFilters & { shop: string; sort_key: OrderSort }, unknown>;
+      owner_order_overview: RpcSpec<{ shop: string }, unknown>;
       service_order_detail: RpcSpec<
         { shop: string | null; ticket: string },
         unknown

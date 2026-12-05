@@ -50,7 +50,7 @@ export function OrderSettings({
     );
   }
   return (
-    <section className="stack">
+    <section className="owner-settings-grid">
       <form onSubmit={save} className="panel form-panel order-form">
         <h2>Business and pickup</h2>
         <OrderCategorySelect value={category} onChange={setCategory} />
@@ -101,7 +101,7 @@ export function OrderSettings({
           Save workflow
         </button>
       </form>
-      <ResultMessage {...a} />
+      <div className="owner-detail-feedback"><ResultMessage {...a} /></div>
     </section>
   );
 }

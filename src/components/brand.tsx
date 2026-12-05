@@ -7,10 +7,11 @@ export function useCustomerHomeUrl() {
   return user?.email_confirmed_at ? "/?site=customer" : "/";
 }
 
-export function Brand({ href = "/" }: { href?: string }) {
+export function Brand({ href = "/", onNavigate }: { href?: string; onNavigate?: () => void }) {
   const publicHome = useCustomerHomeUrl();
   return (
-    <Link href={href === "/" ? publicHome : href} className="brand" aria-label={href.startsWith("/owner") ? "Qevanta business dashboard" : "Qevanta home"}>
+    <Link href={href === "/" ? publicHome : href} onNavigate={onNavigate}
+      className="brand" aria-label={href.startsWith("/owner") ? "Qevanta business dashboard" : "Qevanta home"}>
       <span className="brand-icon" aria-hidden="true">
         <i />
         <i />
