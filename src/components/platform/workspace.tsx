@@ -161,7 +161,7 @@ function WorkspaceBody({ id, view, staffSettings, toolbar, register }: {
           {(view === "queue" || view === "services" || view === "history") &&
             <OwnerShop key={view} shop={id} view={view} />}
           {view === "analytics" && <Analytics id={id} max={d.plan.analytics_days} queue={d.profile.queue} />}
-          {view === "notifications" && <Notifications shop={id} owner />}
+          {view === "notifications" && <Notifications shop={id} owner boutique={d.profile.category === "Boutique & Tailoring"} />}
           {view === "payments" && <PaymentSettings shop={id} />}
           {view === "settings" && (
             <>

@@ -2,7 +2,6 @@
 import { useState, type FormEvent } from "react";
 import { command } from "@/lib/supabase/client";
 import {
-  consentSources,
   orderCategories,
   toPaise,
   currency,
@@ -46,7 +45,8 @@ export function CreateOrderForm({
   const [items, setItems] = useState<
     { id: string; label: string; detail: string }[]
   >([]);
-  const [consentSource, setConsentSource] = useState("");
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const canRecordConsent = workspace.manager && workspace.category === "Boutique & Tailoring" && category === "Boutique & Tailoring";
   let balance: string = "—";
   try {
     const value = toPaise(estimate) - toPaise(advance);
@@ -60,10 +60,8 @@ export function CreateOrderForm({
     const field = (k: string) => String(f.get(k) ?? "").trim();
     let payload: CreateOrder;
     try {
-      const source = consentSources.find(value => value === field("whatsapp_consent_source"));
       payload = {
-        ...(source ? { whatsapp_consent_source: source } : {}),
-        ...(source && field("consented_at") ? { whatsapp_consented_at: new Date(field("consented_at")).toISOString() } : {}),
+        ...(canRecordConsent && whatsappConsent ? { whatsapp_consent: true } : {}),
         name: field("name"),
         phone: field("phone"),
         category,
@@ -115,7 +113,7 @@ export function CreateOrderForm({
           <input
             type="tel"
             name="phone"
-            onChange={() => setConsentSource("")}
+            onChange={() => setWhatsappConsent(false)}
             autoComplete="off"
             placeholder="+919876543210"
             pattern={"\\+[1-9][0-9]{6,14}"}
@@ -123,22 +121,22 @@ export function CreateOrderForm({
           />
         </label>
       </div>
-      <OrderCategorySelect value={category} onChange={setCategory} />
-      {workspace.manager && workspace.category === "Boutique & Tailoring" && category === "Boutique & Tailoring" && (
-        <fieldset>
-          <label>
-            WhatsApp consent for this order
-            <select name="whatsapp_consent_source" value={consentSource} onChange={e => setConsentSource(e.target.value)}>
-              <option value="">No consent recorded</option>
-              {consentSources.map(source => <option key={source}>{source}</option>)}
-            </select>
+      <OrderCategorySelect value={category} onChange={value => {
+        setCategory(value);
+        setWhatsappConsent(false);
+      }} />
+      {canRecordConsent && (
+        <div>
+          <label className="checkbox">
+            <input type="checkbox" checked={whatsappConsent} onChange={e => setWhatsappConsent(e.target.checked)} />
+            <span>{workspace.automatic_whatsapp
+              ? "Customer agrees to WhatsApp updates for this and future orders"
+              : "Customer agrees to WhatsApp updates for this order"}</span>
           </label>
-          <small>Select a source only if the customer explicitly agreed to WhatsApp updates for this order at the number above.</small>
-          {consentSource && <label>Time of consent (optional, your local time)
-            <input type="datetime-local" name="consented_at" />
-            <small>Leave blank if consent was given now.</small>
-          </label>}
-        </fieldset>
+          {workspace.automatic_whatsapp && <small>
+            Available for Indian mobile numbers. An existing agreement for future orders still applies until the customer opts out.
+          </small>}
+        </div>
       )}
       <label>
         Service description

@@ -7,6 +7,7 @@ import {
   channelNames,
   notificationData,
   notificationShops,
+  whatsappPilotData,
   type NotificationData,
 } from "@/lib/notifications";
 import { useResource } from "./live/use-queue";
@@ -16,30 +17,35 @@ import { ResultMessage, useOrderAction } from "./orders/use-order-action";
 export function Notifications({
   shop,
   owner = false,
+  boutique = false,
 }: {
   shop?: string;
   owner?: boolean;
+  boutique?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <section className="panel live-section">
-      <button
-        className="text-link inline-actions"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Bell size={18} aria-hidden />{" "}
-        {owner
-          ? "Notification settings & delivery"
-          : "Notifications & reminders"}
-      </button>
-      {open &&
-        (shop ? (
-          <ShopNotifications key={shop} shop={shop} owner={owner} />
-        ) : (
-          <ShopPicker />
-        ))}
-    </section>
+    <>
+      {owner && shop && <WhatsAppPilot key={shop} shop={shop} />}
+      <section className="panel live-section">
+        <button
+          className="text-link inline-actions"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <Bell size={18} aria-hidden />{" "}
+          {owner
+            ? "Notification settings & delivery"
+            : "Notifications & reminders"}
+        </button>
+        {open &&
+          (shop ? (
+            <ShopNotifications key={shop} shop={shop} owner={owner} boutique={boutique} />
+          ) : (
+            <ShopPicker />
+          ))}
+      </section>
+    </>
   );
 }
 function ShopPicker() {
@@ -73,7 +79,7 @@ function ShopPicker() {
     </div>
   );
 }
-function ShopNotifications({ shop, owner }: { shop: string; owner: boolean }) {
+function ShopNotifications({ shop, owner, boutique = false }: { shop: string; owner: boolean; boutique?: boolean }) {
   const load = useCallback(() => notificationData(shop, owner), [shop, owner]);
   const r = useResource("notifications/" + shop + "/" + owner, shop, load);
   if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
@@ -99,6 +105,7 @@ function ShopNotifications({ shop, owner }: { shop: string; owner: boolean }) {
         settingsKey={settingsKey}
         shop={shop}
         owner={owner}
+        boutique={boutique}
         d={d}
         refresh={r.refresh}
       />
@@ -106,16 +113,102 @@ function ShopNotifications({ shop, owner }: { shop: string; owner: boolean }) {
     </div>
   );
 }
+
+function WhatsAppPilot({ shop }: { shop: string }) {
+  const load = useCallback(() => whatsappPilotData(shop), [shop]);
+  const r = useResource("whatsapp-pilot/" + shop, shop, load, false);
+  const a = useOrderAction();
+  if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
+  if (!r.data) return null;
+  const d = r.data;
+  const status = {
+    live: "WhatsApp live",
+    paused: "Pilot paused",
+    sandbox: "Sandbox · recorded only",
+    unhealthy: "Worker unhealthy · check scheduler",
+  }[d.status ?? (d.paused ? "paused" : "unhealthy")];
+
+  function authorize(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const order_number = Number(new FormData(form).get("order"));
+    void a.run({}, async () => {
+      await command("authorize_whatsapp_pilot_recipient", { shop, order_number });
+      form.reset();
+      r.refresh();
+    }, "Recipient authorized for future eligible events.");
+  }
+
+  function pause() {
+    void a.run({}, async () => {
+      await command("pause_whatsapp_pilot", { shop });
+      r.refresh();
+    }, "Pilot paused. Messages already submitted may still arrive.");
+  }
+
+  function revoke(recipient: string) {
+    void a.run({}, async () => {
+      await command("revoke_whatsapp_pilot_recipient", { shop, recipient });
+      r.refresh();
+    }, "Recipient removed from the pilot.");
+  }
+
+  return (
+    <section className="panel form-panel" aria-label="WhatsApp pilot">
+      <h3>WhatsApp pilot</h3>
+      <p role="status">{status}</p>
+      {d.today ? (
+        <dl className="form-pair">
+          <div><dt>Sent today</dt><dd>{d.today.sent}</dd></div>
+          <div><dt>Delivered today</dt><dd>{d.today.delivered}</dd></div>
+          <div><dt>Pending today</dt><dd>{d.today.pending}</dd></div>
+          <div><dt>Failed today</dt><dd>{d.today.failed}</dd></div>
+        </dl>
+      ) : <p>{d.queued} queued or processing</p>}
+      {d.today && d.today.failed > 0 && (
+        <p role="alert">WhatsApp delivery failures need review in delivery history.</p>
+      )}
+      {d.limits && <>
+        <p>{d.limits.attempts} of {d.limits.daily_limit} send attempts used today. Monthly budget reserved ₹{(d.limits.reserved_paise / 100).toFixed(2)} of ₹{(d.limits.monthly_limit_paise / 100).toFixed(2)}.</p>
+        {d.limits.limited > 0 && (
+          <p role="alert">A pilot limit blocked {d.limits.limited} messages today. Blocked messages are not retried.</p>
+        )}
+      </>}
+      {!d.paused && <button type="button" className="button secondary" disabled={a.busy} onClick={pause}>Pause WhatsApp pilot</button>}
+      {d.automatic_enrollment ? <p>Customers are enrolled when WhatsApp consent is recorded on a new order.</p> : (
+      <form className="stack" onSubmit={authorize}>
+        <label>
+          Consented order number
+          <input name="order" type="number" required min="1" step="1" inputMode="numeric" />
+        </label>
+        <button className="button secondary" disabled={a.busy}>Authorize recipient</button>
+      </form>)}
+      {!d.recipients.length && <p>No recipients authorized.</p>}
+      {d.recipients.map((recipient) => (
+        <div key={recipient.id} className="inline-actions">
+          <span>Authorized from SO-{recipient.order_number}</span>
+          <button type="button" className="text-link" disabled={a.busy}
+            aria-label={`Revoke recipient from SO-${recipient.order_number}`} onClick={() => revoke(recipient.id)}>
+            Revoke
+          </button>
+        </div>
+      ))}
+      <ResultMessage error={a.error} notice={a.notice} />
+    </section>
+  );
+}
 function NotificationForm({
   settingsKey,
   shop,
   owner,
+  boutique,
   d,
   refresh,
 }: {
   settingsKey: string;
   shop: string;
   owner: boolean;
+  boutique: boolean;
   d: NotificationData;
   refresh: () => void;
 }) {
@@ -134,10 +227,10 @@ function NotificationForm({
           await command("configure_notifications", {
             shop,
             enabled,
-            arrival_buffer: Number(f.get("buffer")),
-            approaching: Number(f.get("ahead")),
-            significant_delay: Number(f.get("delay")),
-            template_profile: String(f.get("profile")),
+            arrival_buffer: boutique ? d.buffer : Number(f.get("buffer")),
+            approaching: boutique ? d.approaching : Number(f.get("ahead")),
+            significant_delay: boutique ? d.delay : Number(f.get("delay")),
+            template_profile: boutique ? d.profile : String(f.get("profile")),
           });
         else {
           await command("save_notification_preferences", {
@@ -184,15 +277,15 @@ function NotificationForm({
               />
               <span>
                 {channelNames[ch]}{" "}
-                <small>
+                {!boutique && <small>
                   · {!owner && !available ? "Business channel off" : mode}
-                </small>
+                </small>}
               </span>
             </label>
           );
         })}
       </fieldset>
-      {owner ? (
+      {owner && !boutique ? (
         <>
           <div className="form-pair">
             <label>
@@ -241,7 +334,7 @@ function NotificationForm({
             Customers must opt in to WhatsApp separately.
           </p>
         </>
-      ) : (
+      ) : !owner && (
         <>
           <label>
             Travel time in minutes (optional)

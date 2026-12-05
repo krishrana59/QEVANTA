@@ -70,6 +70,7 @@ type Database = {
       notification_shops: RpcSpec<Record<never, never>, unknown>;
       notification_reminder: RpcSpec<{ shop: string }, string | null>;
       notification_runtime: RpcSpec<Record<never, never>, unknown>;
+      whatsapp_pilot_dashboard: RpcSpec<{ shop: string }, unknown>;
       notification_dashboard: RpcSpec<
         { shop: string; owner_view: boolean },
         unknown

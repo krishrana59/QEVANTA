@@ -4,6 +4,7 @@ export const jobSchema = z.object({
   id: z.uuid(),
   event_created_at: z.iso.datetime({ offset: true }).nullish(),
   business_id: z.uuid().optional(),
+  pilot_authorized: z.boolean().optional(),
   channel: z.enum(["sms", "whatsapp", "push"]),
   phone: z.e164(),
   subscription: z
@@ -75,27 +76,41 @@ const boutiqueTemplates: Record<string,string> = {
   "boutique.order_collected": "boutique_order_collected",
   "boutique.order_delayed": "boutique_order_delayed",
 };
-type Pilot = { businessId: string; phone: string; cutoff: number };
+type Pilot = { businessId: string; cutoff: number };
 
-export function livePilot(env: Env): Pilot | null {
+export function inspectLivePilot(env: Env) {
   const business = z.uuid().safeParse(env.WA_PILOT_BUSINESS_ID);
-  const phone = z.e164().safeParse(env.WA_PILOT_RECIPIENT);
   const activation = z.iso.datetime({ precision: 0 }).safeParse(env.WA_PILOT_ACTIVATED_AT);
-  if (!activation.success || !business.success || !phone.success || !liveChannels(env).length ||
-      env.NOTIFICATION_LIVE_CHANNELS !== "whatsapp" ||
-      !/^v[1-9]\d*\.\d+$/.test(env.WA_GRAPH_VERSION ?? "") ||
-      !/^[1-9]\d*$/.test(env.WA_PHONE_NUMBER_ID ?? "") ||
-      !["en", "en_US", "en_GB"].includes(env.WA_LANGUAGE ?? "") ||
-      [env.WA_ACCESS_TOKEN, env.WA_APP_SECRET, env.WA_VERIFY_TOKEN].some(value => !value?.trim() || value !== value.trim()))
-    return null;
+  const invalid: string[] = [];
+  if (env.NOTIFICATION_MODE !== "live") invalid.push("NOTIFICATION_MODE");
+  if (env.NOTIFICATION_LIVE_APPROVED !== "true") invalid.push("NOTIFICATION_LIVE_APPROVED");
+  if (env.NOTIFICATION_LIVE_CHANNELS !== "whatsapp") invalid.push("NOTIFICATION_LIVE_CHANNELS");
+  if (!business.success) invalid.push("WA_PILOT_BUSINESS_ID");
+  if (!activation.success) invalid.push("WA_PILOT_ACTIVATED_AT");
+  if (!/^v[1-9]\d*\.\d+$/.test(env.WA_GRAPH_VERSION ?? "")) invalid.push("WA_GRAPH_VERSION");
+  if (!/^[1-9]\d*$/.test(env.WA_PHONE_NUMBER_ID ?? "")) invalid.push("WA_PHONE_NUMBER_ID");
+  if (!["en", "en_US", "en_GB"].includes(env.WA_LANGUAGE ?? "")) invalid.push("WA_LANGUAGE");
+  for (const name of ["WA_ACCESS_TOKEN", "WA_APP_SECRET", "WA_VERIFY_TOKEN"]) {
+    const value = env[name];
+    if (!value?.trim() || value !== value.trim()) invalid.push(name);
+  }
 
   try {
     const mappings = z.record(z.string(), z.string().regex(/^[a-z0-9_]+$/)).parse(JSON.parse(env.WA_TEMPLATES_JSON ?? ""));
-    if (Object.entries(boutiqueTemplates).some(([event, name]) => mappings[event] !== name)) return null;
+    if (Object.entries(boutiqueTemplates).some(([event, name]) => mappings[event] !== name))
+      invalid.push("WA_TEMPLATES_JSON");
   } catch {
-    return null;
+    invalid.push("WA_TEMPLATES_JSON");
   }
-  return { businessId: business.data.toLowerCase(), phone: phone.data, cutoff: Date.parse(activation.data) };
+
+  const pilot: Pilot | null = invalid.length === 0 && business.success && activation.success
+    ? { businessId: business.data.toLowerCase(), cutoff: Date.parse(activation.data) }
+    : null;
+  return { invalid, pilot };
+}
+
+export function livePilot(env: Env): Pilot | null {
+  return inspectLivePilot(env).pilot;
 }
 
 function parameters(job: Job): string[] | null {
@@ -228,7 +243,7 @@ export async function dispatch(
   if (job.channel !== "whatsapp") return result("failed", "Channel disabled");
   const pilot = livePilot(env);
   if (!pilot) return result("failed", "Invalid WhatsApp pilot configuration");
-  if (job.business_id !== pilot.businessId || job.phone !== pilot.phone)
+  if (job.business_id !== pilot.businessId || job.pilot_authorized !== true)
     return result("sandbox", "Outside approved WhatsApp pilot");
   if (!job.event_created_at || !(Date.parse(job.event_created_at) > pilot.cutoff))
     return result("sandbox", "Event outside approved activation window");

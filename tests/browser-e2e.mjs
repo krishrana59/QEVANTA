@@ -10,16 +10,33 @@ import { createRequire } from "node:module";
 import Embedded from "embedded-postgres";
 import { chromium } from "playwright-core";
 const require = createRequire(import.meta.url);
+const productionNavigation = process.argv.includes("--production-navigation");
+const productionSite = "https://www.qevanta.in";
+const productionSupabase = "https://xwaomlggrhfsvqjfldlt.supabase.co";
 const postgrest = process.env.POSTGREST_BIN || "postgrest";
 execFileSync(postgrest, ["--version"], { stdio: "ignore", windowsHide: true });
 execFileSync("python", ["--version"], { stdio: "ignore", windowsHide: true });
 async function localContext(browser, options) {
-  const context = await browser.newContext({ reducedMotion: "reduce", ...options });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).hostname === "127.0.0.1"
-      ? route.continue()
-      : route.abort(),
-  );
+  const context = await browser.newContext({ reducedMotion: "reduce", serviceWorkers: "block", ...options });
+  await context.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    // The deployed frontend can be tested with the local Auth and database fixtures.
+    // Never forward fixture authentication or mutations to hosted Supabase.
+    if (productionNavigation && url.origin === productionSupabase) {
+      const response = await route.fetch({
+        url: "http://127.0.0.1:45822" + url.pathname + url.search,
+        maxRedirects: 0,
+      });
+      await route.fulfill({
+        response, headers: { ...response.headers(), "access-control-allow-origin": productionSite },
+      });
+    } else if (url.hostname === "127.0.0.1" ||
+        (productionNavigation && url.origin === productionSite && !route.request().headers().authorization)) {
+      await route.continue();
+    } else {
+      await route.abort();
+    }
+  });
   return context;
 }
 function localRequest(url, options = {}) {
@@ -303,6 +320,34 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       headless: true,
     });
+    if (productionNavigation || process.argv.includes("--whatsapp-pilot")) {
+      async function rpc(name, args) {
+        const response = await localRequest("http://127.0.0.1:45822/rest/v1/rpc/"+name,{
+          method:"POST",headers:{Authorization:"Bearer "+ownerSession.access_token,"Content-Type":"application/json"},
+          body:JSON.stringify(args),
+        });
+        const body = await response.text();
+        assert.ok(response.ok,body);
+        return body ? JSON.parse(body) : null;
+      }
+      const shop = await rpc("onboard_business",{
+        request_key:crypto.randomUUID(),details:{owner_name:"Owner",name:"Pilot Boutique",address:"Market",
+          category:"Boutique & Tailoring",contact:"9876543210"},
+      });
+      await rpc("configure_notifications",{
+        shop,enabled:["whatsapp"],arrival_buffer:10,approaching:2,significant_delay:15,template_profile:"standard",
+      });
+      const order = await rpc("create_service_order",{
+        shop,request_key:crypto.randomUUID(),details:{name:"Pilot customer",phone:"+919876543299",
+          category:"Boutique & Tailoring",description:"Alteration",date:"2031-05-01",estimate:0,advance:0,
+          whatsapp_consent_source:"In person"},
+      });
+      const pilotOrder = (await pg.query("select business_id,order_no from queue_private.service_orders where id=$1",[order])).rows[0];
+      await checkPilotControls(browser,productionNavigation ? productionSite : base,pg,ownerSession,pilotOrder,true);
+      await checkAutomaticPilot(browser,productionNavigation ? productionSite : base,pg,ownerSession,shop);
+      assert.deepEqual(errors,[]);
+      return;
+    }
     await checkLanding(browser, base);
     const a = await localContext(browser, {
       viewport: { width: 390, height: 844 },
@@ -432,9 +477,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await linkPage.getByLabel("Business email").waitFor();
     await linkContext.close();
     const recovery = await localContext(browser,{});
+    await recovery.addInitScript(session => {
+      if (sessionStorage.getItem("fixture-legacy-seeded")) return;
+      localStorage.setItem("sb-127-auth-token",JSON.stringify(session));
+      sessionStorage.setItem("fixture-legacy-seeded","1");
+    },legacySession);
     const recover = await recovery.newPage();
-    await recover.goto(base);
-    await recover.evaluate(session => localStorage.setItem("sb-127-auth-token",JSON.stringify(session)),legacySession);
     await recover.goto(base+"/owner/register/");
     await recover.getByText("Link your business email to keep this workspace").waitFor();
     assert.equal(await recover.getByRole("button",{name:"Create workspace"}).count(),0);
@@ -568,6 +616,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       .getByRole("article")
       .getByText(/WhatsApp .*Sandbox .*recorded only/)
       .waitFor();
+    const pilotOrder = (await pg.query(`select business_id,order_no from queue_private.service_orders
+      where customer_phone=$1`,["+919999999982"])).rows[0];
+    await checkPilotControls(browser,base,pg,ownerSession,pilotOrder);
     await prefs.getByRole("checkbox", { name: /WhatsApp/ }).uncheck();
     await Promise.all([
       prefs.waitForResponse(
@@ -666,11 +717,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       1,
     );
     await o.getByRole("link", {name:"New Order",exact:true}).click();
-    const source = o.getByLabel(/WhatsApp consent for this order/);
-    assert.equal(await source.inputValue(),"");
+    const source = o.getByRole("checkbox", { name: "Customer agrees to WhatsApp updates for this order" });
+    assert.equal(await source.isChecked(),false);
     await o.getByLabel("Customer name").fill("Walk-in customer");
     await o.getByLabel("Customer phone with country code").fill("+919876543299");
-    await source.selectOption("Phone call");
+    await source.check();
     await o.getByLabel("Service description").fill("Alter a sleeve");
     await o.getByLabel("Delivery date").fill("2020-04-10");
     await o.getByLabel("Delivery time (optional)").fill("14:00");
@@ -682,7 +733,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const offline = await pg.query(
       "select g.source,d.status,c.customer_id from queue_private.order_whatsapp_consent g join queue_private.notify_deliveries d using(order_id,business_id) join queue_private.notify_contacts c using(business_id,fingerprint) where c.phone=$1",
       ["+919876543299"]);
-    assert.deepEqual(offline.rows,[{source:"Phone call",status:"sandbox",customer_id:null}]);
+    assert.deepEqual(offline.rows,[{source:"Owner attestation",status:"sandbox",customer_id:null}]);
     await o.getByText("Overdue",{exact:true}).waitFor();
     await o.getByRole("button",{name:"Mark as delayed",exact:true}).click();
     const revised = o.getByLabel("Revised delivery date");
@@ -711,6 +762,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     );
   } catch (e) {
     console.error("PostgREST errors:", errors);
+    if (process.env.QEVANTA_BROWSER_NAV_DEBUG === "1" && browser) {
+      for (const page of browser.contexts().flatMap(context => context.pages())) {
+        const url = new URL(page.url());
+        if (!url.pathname.startsWith("/owner/")) continue;
+        const state = await page.evaluate(() => ({
+          restoringSession: document.body.innerText.includes("Restoring session"),
+          ownerLoginVisible: !!document.querySelector("input[type=email]"),
+          workspaceVisible: !!document.querySelector(".business-sidebar-header"),
+          accessDenied: !!document.querySelector('[role=alert]'),
+          localSessionPresent: Object.keys(localStorage).some(key => /^sb-.*-auth-token$/.test(key)),
+        })).catch(() => null);
+        console.error("Owner navigation state:", url.pathname, state);
+      }
+    }
     throw e;
   } finally {
     await browser?.close();
@@ -726,6 +791,86 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   console.error(e);
   process.exitCode = 1;
 });
+
+async function checkPilotControls(browser,base,pg,ownerSession,order,verifyNavigation=false) {
+  await pg.query("insert into queue_private.whatsapp_pilots(business_id,paused) values($1,false)",[order.business_id]);
+  const context = await localContext(browser,{viewport:{width:390,height:844}});
+  try {
+    await context.addInitScript(({key,session})=>localStorage.setItem(key,JSON.stringify(session)),{
+      key: productionNavigation ? "sb-xwaomlggrhfsvqjfldlt-auth-token" : "sb-127-auth-token", session: ownerSession,
+    });
+    const page = await context.newPage();
+    if (verifyNavigation) {
+      await page.goto(base+"/owner/orders/?business="+order.business_id);
+      await clickBusinessNav(page,"Settings");
+      await page.getByRole("link",{name:"Payment Settings",exact:true}).click();
+      await page.getByRole("heading",{name:"Payment Settings",exact:true}).first().waitFor();
+      await page.reload();
+      await page.getByRole("heading",{name:"Payment Settings",exact:true}).first().waitFor();
+      await clickBusinessNav(page,"Notifications");
+    } else {
+      await page.goto(base+"/owner/?business="+order.business_id+"&view=notifications");
+    }
+    const pilot = page.getByRole("region",{name:"WhatsApp pilot",exact:true});
+    await pilot.getByRole("heading",{name:"WhatsApp pilot",exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Notification settings & delivery"}).getAttribute("aria-expanded"),"false");
+    assert.equal(await pilot.getByRole("heading").evaluate(el=>el.getBoundingClientRect().top<innerHeight),true);
+    await pilot.getByLabel("Consented order number").fill(String(order.order_no));
+    await pilot.getByRole("button",{name:"Authorize recipient",exact:true}).click();
+    await pilot.getByText("Authorized from SO-"+order.order_no).waitFor();
+    await pilot.getByRole("button",{name:"Pause WhatsApp pilot",exact:true}).click();
+    await pilot.getByText("Pilot paused",{exact:true}).waitFor();
+    await pilot.getByRole("button",{name:"Revoke recipient from SO-"+order.order_no,exact:true}).click();
+    await pilot.getByText("No recipients authorized.",{exact:true}).waitFor();
+  } finally {
+    await context.close();
+  }
+  console.log("Verified mobile pilot authorization, pause and revocation via PostgREST.");
+}
+
+async function checkAutomaticPilot(browser,base,pg,ownerSession,shop) {
+  await pg.query(`update queue_private.whatsapp_pilots set automatic_enrollment=true,paused=false,
+    live_event_floor=now(),daily_attempt_limit=20,monthly_reservation_limit_paise=30000 where business_id=$1`,[shop]);
+  await pg.query("select public.report_boutique_whatsapp_worker($1,'sandbox')",[shop]);
+  const context = await localContext(browser,{viewport:{width:390,height:844}});
+  try {
+    await context.addInitScript(({key,session})=>localStorage.setItem(key,JSON.stringify(session)),{
+      key: productionNavigation ? "sb-xwaomlggrhfsvqjfldlt-auth-token" : "sb-127-auth-token", session:ownerSession,
+    });
+    const page = await context.newPage();
+    await page.goto(base+"/owner/?business="+shop+"&view=new");
+    const checkbox=page.getByRole("checkbox",{name:"Customer agrees to WhatsApp updates for this and future orders"});
+    await checkbox.waitFor();
+    assert.equal(await checkbox.isChecked(),false);
+    await page.getByLabel("Customer name").fill("New pilot customer");
+    await page.getByLabel("Customer phone with country code").fill("+919876543298");
+    await checkbox.check();
+    await page.getByLabel("Service description").fill("Alteration");
+    await page.getByLabel("Delivery date").fill("2031-05-02");
+    await page.getByLabel("Estimated price").fill("100");
+    await page.getByRole("button",{name:"Create order",exact:true}).click();
+    await page.getByText("Order created.",{exact:true}).waitFor();
+    await page.goto(base+"/owner/?business="+shop+"&view=notifications");
+    const pilot=page.getByRole("region",{name:"WhatsApp pilot",exact:true});
+    await pilot.getByText("Authorized from SO-2",{exact:true}).waitFor();
+    await pilot.getByText(/0 of 20 send attempts used today/).waitFor();
+    await pilot.getByText("Sandbox · recorded only",{exact:true}).waitFor();
+    assert.equal(await pilot.getByLabel("Consented order number").count(),0);
+    await page.getByRole("button",{name:"Notification settings & delivery"}).click();
+    await page.getByRole("button",{name:"Save notification settings"}).waitFor();
+    assert.equal(await page.getByLabel("Arrival buffer (minutes)").count(),0);
+    await pg.query(`update queue_private.notify_deliveries set status='failed',failed_at=now()
+      where business_id=$1 and status='pending'`,[shop]);
+    await pg.query(`insert into queue_private.whatsapp_pilot_usage(business_id,local_day,attempts,reserved_paise,limited)
+      values($1,(now() at time zone 'Asia/Kolkata')::date,20,2000,1)`,[shop]);
+    await page.reload();
+    await pilot.getByRole("alert").filter({hasText:"WhatsApp delivery failures need review"}).waitFor();
+    await pilot.getByRole("alert").filter({hasText:"A pilot limit blocked 1 messages today"}).waitFor();
+  } finally {
+    await context.close();
+  }
+  console.log("Verified automatic consent enrollment, boutique controls, and delivery and budget alerts.");
+}
 
 async function checkLanding(browser, base) {
   const context = await localContext(browser, { reducedMotion: "no-preference", colorScheme: "light" });

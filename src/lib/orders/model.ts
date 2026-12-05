@@ -11,6 +11,7 @@ export const workspacesSchema = z.array(
   z.object({
     business_id: z.uuid(),
     manager: z.boolean().optional(),
+    automatic_whatsapp: z.boolean().default(false),
     can_create: z.boolean().default(false),
     name: z.string(),
     category,
@@ -97,10 +98,8 @@ export const initialOrderFilters: OrderFilters = {
   due_date: null,
   page: 0,
 };
-export const consentSources = ["In person", "Phone call", "Written message"] as const;
 export type CreateOrder = {
-  whatsapp_consented_at?: string;
-  whatsapp_consent_source?: (typeof consentSources)[number];
+  whatsapp_consent?: true;
   name: string;
   phone: string;
   category: OrderCategory;

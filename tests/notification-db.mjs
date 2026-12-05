@@ -143,6 +143,311 @@ export function notificationTests({
       [true, false],
     );
   });
+
+  test("boutique pilot allowlist rechecks tenant, consent, chronology and pause before taking a sending lease", async () => {
+    const register = async name => {
+      const id = await request(owner,"select public.onboard_business($1,$2) value",[randomUUID(),{
+        owner_name:"Owner",name,address:"Market",category:"Boutique & Tailoring",contact:"9876543210",
+      }]);
+      await configure(id);
+      return id;
+    };
+    const shopId = await register("Pilot boutique");
+    const other = await register("Other boutique");
+    await db().query("update queue_private.subscriptions set plan='pro' where business_id=$1",[shopId]);
+    const u = await person(), v = await person();
+    const phoneOf = async id => "+"+(await db().query("select phone from auth.users where id=$1",[id])).rows[0].phone;
+    const phone = await phoneOf(u), secondPhone = await phoneOf(v);
+    const create = (business, number, optedIn=true) => request(owner,"select public.create_service_order($1,$2,$3) value",[
+      business,randomUUID(),{name:"Customer",phone:number,category:"Boutique & Tailoring",description:"Alteration",
+        date:"2031-05-01",estimate:0,advance:0,...(optedIn ? {whatsapp_consent_source:"In person"} : {})},
+    ]);
+    const orderNo = async id => (await db().query("select order_no from queue_private.service_orders where id=$1",[id])).rows[0].order_no;
+    const authorize = async (actor, id, order) => request(actor,
+      "select public.authorize_whatsapp_pilot_recipient($1,$2)",[id,await orderNo(order)]);
+    const view = (actor,id) => request(actor,"select public.whatsapp_pilot_dashboard($1) value",[id]);
+    const getDelivery = async (business,order) => (await rows(business)).find(r=>r.order_id===order);
+    const claim = async (business,order) => {
+      const delivery = await getDelivery(business,order);
+      const lease = (await claimAll()).find(r=>r.job===delivery.id);
+      assert.ok(lease);
+      return lease;
+    };
+    const cutoff = new Date().toISOString();
+    const pilotPrepare = "select public.prepare_boutique_pilot_notification($1,$2,$3,$4) value";
+    const prepareFor = async (lease,business=shopId,since=cutoff) =>
+      (await db().query(pilotPrepare,[lease.job,lease.claim,business,since])).rows[0].value;
+
+    const enrollment = await create(shopId,phone);
+    await assert.rejects(authorize(owner,shopId,enrollment),/pilot unavailable/i);
+    await db().query("insert into queue_private.whatsapp_pilots(business_id) values($1)",[shopId]);
+    await assert.rejects(authorize(u,shopId,enrollment),/owner|role/i);
+    const missingConsent = await create(shopId,secondPhone,false);
+    await assert.rejects(authorize(owner,shopId,missingConsent),/consent/i);
+    await Promise.all([authorize(owner,shopId,enrollment),authorize(owner,shopId,enrollment)]);
+    const dashboard = await view(owner,shopId);
+    assert.equal(dashboard.paused,true);
+    assert.equal(dashboard.recipients.length,1);
+    assert.equal(await view(u,shopId),null);
+    assert.equal(await view(owner,other),null);
+    assert.ok(!JSON.stringify(dashboard).includes(phone));
+    await assert.rejects(request(owner,"select * from queue_private.whatsapp_pilot_recipients"),/permission denied/);
+    const privileges = (await db().query(`select
+      has_function_privilege('service_role','public.prepare_pilot_notification(uuid,uuid)','execute') as legacy,
+      has_function_privilege('service_role','public.prepare_boutique_pilot_notification(uuid,uuid,uuid,timestamptz)','execute') as worker,
+      has_function_privilege('anon','public.prepare_boutique_pilot_notification(uuid,uuid,uuid,timestamptz)','execute') as anonymous`)).rows[0];
+    assert.deepEqual(privileges,{legacy:false,worker:true,anonymous:false});
+    assert.equal((await db().query("select public.whatsapp_pilot_can_run($1) as ok",[shopId])).rows[0].ok,false);
+    await db().query("update queue_private.whatsapp_pilots set paused=false where business_id=$1",[shopId]);
+    assert.equal((await db().query("select public.whatsapp_pilot_can_run($1) as ok",[shopId])).rows[0].ok,true);
+
+    const historicalLease = await claim(shopId,enrollment);
+    await assert.rejects(request(owner,pilotPrepare,[historicalLease.job,historicalLease.claim,shopId,cutoff]),/permission denied/);
+    assert.equal(await prepareFor(historicalLease),null);
+    assert.equal((await getDelivery(shopId,enrollment)).attempts,0);
+    assert.equal((await getDelivery(shopId,enrollment)).status,"sandbox");
+
+    const secondEnrollment = await create(shopId,secondPhone);
+    const unlisted = await claim(shopId,secondEnrollment);
+    assert.equal(await prepareFor(unlisted),null);
+    assert.equal((await getDelivery(shopId,secondEnrollment)).attempts,0);
+    await authorize(owner,shopId,secondEnrollment);
+
+    const wrongShop = await create(other,phone);
+    assert.equal(await prepareFor(await claim(other,wrongShop)),null);
+    assert.equal((await getDelivery(other,wrongShop)).attempts,0);
+    const pastCutoff = await create(shopId,phone);
+    assert.equal(await prepareFor(await claim(shopId,pastCutoff),shopId,new Date(Date.now()+1000).toISOString()),null);
+    assert.equal((await getDelivery(shopId,pastCutoff)).last_error,"Event outside approved activation window");
+
+    for (const number of [phone,secondPhone]) {
+      const fresh = await create(shopId,number);
+      const lease = await claim(shopId,fresh);
+      const payloads = await Promise.all([prepareFor(lease),prepareFor(lease)]);
+      const [authorized] = payloads.filter(Boolean);
+      assert.equal(payloads.filter(Boolean).length,1);
+      assert.equal(authorized.pilot_authorized,true);
+      assert.equal(authorized.phone,number);
+      assert.equal((await getDelivery(shopId,fresh)).attempts,1);
+      await finish(lease,"accepted","wamid."+randomUUID());
+    }
+
+    const optedOut = await create(shopId,secondPhone);
+    const optedOutLease = await claim(shopId,optedOut);
+    await consent(v,shopId,[]);
+    assert.equal(await prepareFor(optedOutLease),null);
+    assert.equal((await getDelivery(shopId,optedOut)).attempts,0);
+    const stopped = await create(shopId,phone);
+    const stoppedLease = await claim(shopId,stopped);
+    await db().query("select public.notification_stop($1,'whatsapp',$2)",[randomUUID(),phone]);
+    assert.equal(await prepareFor(stoppedLease),null);
+    assert.equal((await getDelivery(shopId,stopped)).attempts,0);
+    await assert.rejects(authorize(owner,shopId,enrollment),/consent/i);
+    await consent(u,shopId);
+    const afterStop = await create(shopId,phone);
+    const afterStopLease = await claim(shopId,afterStop);
+    assert.equal(await prepareFor(afterStopLease),null);
+    assert.equal((await getDelivery(shopId,afterStop)).status,"suppressed");
+    assert.equal((await getDelivery(shopId,afterStop)).attempts,0);
+
+    await consent(v,shopId);
+    const revoked = await create(shopId,secondPhone);
+    const revokedLease = await claim(shopId,revoked);
+    const sourceNumber = Number(await orderNo(secondEnrollment));
+    const id = (await view(owner,shopId)).recipients.find(r=>r.order_number===sourceNumber).id;
+    await request(owner,"select public.revoke_whatsapp_pilot_recipient($1,$2)",[other,id]);
+    assert.equal((await view(owner,shopId)).recipients.length,2);
+    await request(owner,"select public.revoke_whatsapp_pilot_recipient($1,$2)",[shopId,id]);
+    assert.equal(await prepareFor(revokedLease),null);
+    assert.equal((await getDelivery(shopId,revoked)).attempts,0);
+    await authorize(owner,shopId,secondEnrollment);
+    const paused = await create(shopId,secondPhone);
+    const pausedLease = await claim(shopId,paused);
+    await assert.rejects(request(v,"select public.pause_whatsapp_pilot($1)",[shopId]),/owner|role/i);
+    await request(owner,"select public.pause_whatsapp_pilot($1)",[shopId]);
+    assert.equal(await prepareFor(pausedLease),null);
+    assert.equal((await getDelivery(shopId,paused)).attempts,0);
+    assert.equal((await view(owner,shopId)).paused,true);
+  });
+
+  test("automatic boutique enrollment is atomic, honors future-order scope and drives accurate pilot status", async () => {
+    const setup = async (name, automatic) => {
+      const id = await request(owner,"select public.onboard_business($1,$2) value",[randomUUID(),{
+        owner_name:"Owner",name,address:"Market",category:"Boutique & Tailoring",contact:"9876543210",
+      }]);
+      await configure(id);
+      await db().query("update queue_private.subscriptions set plan='pro' where business_id=$1",[id]);
+      await db().query(`insert into queue_private.whatsapp_pilots
+        (business_id,paused,automatic_enrollment,live_event_floor,daily_attempt_limit,monthly_reservation_limit_paise)
+        values($1,false,$2,now()-interval '1 minute',2,300)`,[id,automatic]);
+      return id;
+    };
+    const shopId=await setup("Automatic pilot",true);
+    const other=await setup("Separate boutique",false);
+    const u=await person(), v=await person(), w=await person();
+    await db().query(`update auth.users set phone='919'||right(phone,9) where id=any($1::uuid[])`,[[u,v,w]]);
+    const phoneOf=async id=>"+"+(await db().query("select phone from auth.users where id=$1",[id])).rows[0].phone;
+    const phone=await phoneOf(u), second=await phoneOf(v), third=await phoneOf(w);
+    const create=(business,number,details={},key=randomUUID())=>request(owner,"select public.create_service_order($1,$2,$3) value",[
+      business,key,{name:"Customer",phone:number,category:"Boutique & Tailoring",description:"Alteration",date:"2031-05-01",
+        estimate:0,advance:0,...details},
+    ]);
+    const view=async id=>(await db().query("select * from queue_private.order_whatsapp_consent where order_id=$1",[id])).rows[0];
+    const dashboard=()=>request(owner,"select public.whatsapp_pilot_dashboard($1) value",[shopId]);
+    const getDelivery=async (business,id)=>(await rows(business)).find(r=>r.order_id===id);
+    const cutoff=(await db().query("select now()-interval '1 minute' as cutoff")).rows[0].cutoff;
+
+    await assert.rejects(create(shopId,phone,{whatsapp_consent:true,items:[{label:"",detail:"Invalid"}]}),/check constraint/);
+    assert.equal((await dashboard()).recipients.length,0);
+    assert.equal((await rows(shopId)).length,0);
+    assert.equal((await db().query("select count(*)::int as n from queue_private.service_orders where business_id=$1",[shopId])).rows[0].n,0);
+    assert.equal(await view(await create(shopId,phone)),undefined);
+    assert.equal((await rows(shopId)).length,0);
+
+    const key=randomUUID();
+    const [first,repeated]=await Promise.all([create(shopId,phone,{whatsapp_consent:true},key),create(shopId,phone,{whatsapp_consent:true},key)]);
+    assert.equal(first,repeated);
+    const evidence=await view(first);
+    assert.equal(evidence.scope,"order_and_future");
+    assert.equal(evidence.source,"Owner attestation");
+    assert.equal(evidence.recorded_by,owner);
+    assert.ok(evidence.consented_at instanceof Date);
+    const data=await dashboard();
+    assert.equal(data.automatic_enrollment,true);
+    assert.equal(data.recipients.length,1);
+    assert.equal(data.today.pending,1);
+    assert.equal(data.status,"unhealthy");
+    await assert.rejects(request(owner,"select public.report_boutique_whatsapp_worker($1,'live')",[shopId]),/permission denied/);
+    for(const mode of ["sandbox","live","unhealthy"]){
+      await db().query("select public.report_boutique_whatsapp_worker($1,$2)",[shopId,mode]);
+      assert.equal((await dashboard()).status,mode);
+    }
+    await db().query("select public.report_boutique_whatsapp_worker($1,'live')",[shopId]);
+    await db().query("update queue_private.whatsapp_pilots set worker_checked_at=now()-interval '4 minutes' where business_id=$1",[shopId]);
+    assert.equal((await dashboard()).status,"unhealthy");
+    const firstJob=await getDelivery(shopId,first);
+    const firstLease=(await claimAll()).find(lease=>lease.job===firstJob.id);
+    const authorized=(await db().query("select public.prepare_boutique_pilot_notification($1,$2,$3,$4) as job",
+      [firstLease.job,firstLease.claim,shopId,cutoff])).rows[0].job;
+    assert.equal(authorized.template,"boutique.order_created");
+    assert.equal(authorized.phone,phone);
+    assert.equal(authorized.pilot_authorized,true);
+    const providerRef="wamid."+randomUUID();
+    await finish(firstLease,"accepted",providerRef);
+    await db().query("select public.notification_receipt($1,'whatsapp',$2,'delivered',null)",[firstLease.job,providerRef]);
+    assert.deepEqual((await dashboard()).today,{sent:1,delivered:1,pending:0,failed:0});
+
+    const reused=await create(shopId,phone);
+    assert.equal((await view(reused)).inherited_from,first);
+    assert.equal((await view(reused)).consented_at.getTime(),evidence.consented_at.getTime());
+    const separate=await create(other,phone,{whatsapp_consent:true});
+    assert.equal((await view(separate)).scope,"order");
+    assert.equal(await view(await create(other,phone)),undefined);
+    assert.equal((await request(owner,"select public.whatsapp_pilot_dashboard($1) value",[other])).recipients.length,0);
+    const orderOnly=await create(shopId,second,{whatsapp_consent_source:"In person"});
+    assert.equal((await view(orderOnly)).scope,"order");
+    const noReuse=await create(shopId,second);
+    assert.equal(await view(noReuse),undefined);
+    assert.equal(await getDelivery(shopId,noReuse),undefined);
+
+    const revoked=data.recipients[0].id;
+    await request(owner,"select public.revoke_whatsapp_pilot_recipient($1,$2)",[shopId,revoked]);
+    const afterRevoke=await create(shopId,phone,{whatsapp_consent:true});
+    assert.equal(await getDelivery(shopId,afterRevoke),undefined);
+    await consent(v,shopId,[]);
+    const afterOptOut=await create(shopId,second,{whatsapp_consent:true});
+    assert.equal(await getDelivery(shopId,afterOptOut),undefined);
+    await consent(v,shopId);
+    await request(owner,"select public.change_service_order($1,$2,$3,1,'ready','{}')",[shopId,orderOnly,randomUUID()]);
+    assert.ok(!(await rows(shopId)).some(r=>r.order_id===orderOnly&&r.event_type==="order_ready"));
+    await db().query("select public.notification_stop($1,'whatsapp',$2)",[randomUUID(),third]);
+    const afterStop=await create(shopId,third,{whatsapp_consent:true});
+    assert.equal(await getDelivery(shopId,afterStop),undefined);
+    assert.equal(await view(await create(shopId,third)),undefined);
+    assert.equal((await dashboard()).recipients.length,1);
+
+    const foreign=await create(shopId,"+12025550123",{whatsapp_consent:true});
+    const foreignJob=await getDelivery(shopId,foreign);
+    const foreignLease=(await claimAll()).find(lease=>lease.job===foreignJob.id);
+    const prepare=(lease,after=cutoff)=>db().query("select public.prepare_boutique_pilot_notification($1,$2,$3,$4) as job",
+      [lease.job,lease.claim,shopId,after]).then(result=>result.rows[0].job);
+    assert.equal(await prepare(foreignLease),null);
+    assert.equal((await getDelivery(shopId,foreign)).last_error,"Pilot requires an Indian mobile number");
+    const india=await create(shopId,"+919870000011",{whatsapp_consent:true});
+    const another=await create(shopId,"+919870000012",{whatsapp_consent:true});
+    const dailyJobs=await Promise.all([getDelivery(shopId,india),getDelivery(shopId,another)]);
+    const dailyLeases=(await claimAll()).filter(lease=>dailyJobs.some(job=>job.id===lease.job));
+    const results=await Promise.all(dailyLeases.map(lease=>prepare(lease)));
+    assert.equal(results.filter(Boolean).length,1);
+    const sentLease=dailyLeases[results.findIndex(Boolean)];
+    assert.equal(await prepare(sentLease),null);
+    await finish(sentLease,"dead_letter");
+    const limited=dailyLeases[results.indexOf(null)];
+    const blocked=(await rows(shopId)).find(row=>row.id===limited.job);
+    assert.equal(blocked.attempts,0);
+    assert.equal(blocked.status,"suppressed");
+    assert.match(blocked.last_error,/daily message limit/);
+    assert.deepEqual((await dashboard()).limits,{attempts:2,daily_limit:2,limited:1,reserved_paise:200,monthly_limit_paise:300});
+    assert.equal((await dashboard()).today.failed,1);
+
+    await db().query(`update queue_private.whatsapp_pilots set daily_attempt_limit=100,
+      monthly_reservation_limit_paise=215,attempt_reservation_paise=15 where business_id=$1`,[shopId]);
+    const monthlyOrders=await Promise.all([
+      create(shopId,"+919870000013",{whatsapp_consent:true}),
+      create(shopId,"+919870000015",{whatsapp_consent:true}),
+    ]);
+    const monthlyJobs=await Promise.all(monthlyOrders.map(id=>getDelivery(shopId,id)));
+    const monthlyLeases=(await claimAll()).filter(lease=>monthlyJobs.some(job=>job.id===lease.job));
+    assert.equal(monthlyLeases.length,2);
+    const monthlyResults=await Promise.all(monthlyLeases.map(lease=>prepare(lease)));
+    assert.equal(monthlyResults.filter(Boolean).length,1);
+    await finish(monthlyLeases[monthlyResults.findIndex(Boolean)],"dead_letter");
+    assert.equal((await rows(shopId)).find(row=>row.id===monthlyLeases[monthlyResults.indexOf(null)].job).attempts,0);
+    assert.deepEqual((await dashboard()).limits,{attempts:3,daily_limit:100,limited:2,reserved_paise:215,monthly_limit_paise:215});
+    assert.equal((await db().query("select attempt_reservation_paise from queue_private.whatsapp_pilots where business_id=$1",[other])).rows[0].attempt_reservation_paise,100);
+
+    await db().query(`update queue_private.whatsapp_pilots set monthly_reservation_limit_paise=50000 where business_id=$1`,[shopId]);
+    await db().query(`update queue_private.whatsapp_pilot_usage set attempts=99,reserved_paise=reserved_paise+96*15
+      where business_id=$1 and local_day=(now() at time zone 'Asia/Kolkata')::date`,[shopId]);
+    const nextOrders=await Promise.all([
+      create(shopId,"+919870000016",{whatsapp_consent:true}),
+      create(shopId,"+919870000017",{whatsapp_consent:true}),
+    ]);
+    const nextJobs=await Promise.all(nextOrders.map(id=>getDelivery(shopId,id)));
+    const nextLeases=(await claimAll()).filter(lease=>nextJobs.some(job=>job.id===lease.job));
+    const nextResults=await Promise.all(nextLeases.map(lease=>prepare(lease)));
+    assert.equal(nextResults.filter(Boolean).length,1);
+    await finish(nextLeases[nextResults.findIndex(Boolean)],"dead_letter");
+    assert.deepEqual((await dashboard()).limits,{attempts:100,daily_limit:100,limited:3,reserved_paise:1670,monthly_limit_paise:50000});
+
+    const beforeFloor=await create(shopId,"+919870000014",{whatsapp_consent:true});
+    const historical=await getDelivery(shopId,beforeFloor);
+    await db().query("update queue_private.whatsapp_pilots set live_event_floor=clock_timestamp() where business_id=$1",[shopId]);
+    assert.equal(await prepare((await claimAll()).find(lease=>lease.job===historical.id)),null);
+    assert.match((await getDelivery(shopId,beforeFloor)).last_error,/activation window/);
+    const access=(await db().query(`select
+      has_function_privilege('service_role','queue_private.prepare_boutique_pilot_notification(uuid,uuid,uuid,timestamptz)','execute') as bypass,
+      has_table_privilege('authenticated','queue_private.whatsapp_pilot_usage','select') as ledger`)).rows[0];
+    assert.deepEqual(access,{bypass:false,ledger:false});
+    await request(owner,"select public.pause_whatsapp_pilot($1)",[shopId]);
+    assert.equal((await dashboard()).status,"paused");
+    for(const lease of await claimAll()) await finish(lease,"sandbox");
+  });
+  test("WhatsApp budget resets by the India calendar while preserving prior reservations", async () => {
+    const {id}=await orderShop();
+    await db().query("insert into queue_private.whatsapp_pilots(business_id) values($1)",[id]);
+    const budget=async at=>(await db().query(`select local_day::text as day,daily_attempts,daily_limited,
+      monthly_reserved_paise::int as reserved from queue_private.whatsapp_pilot_budget($1,$2)`,[id,at])).rows[0];
+    await db().query(`insert into queue_private.whatsapp_pilot_usage(business_id,local_day,attempts,reserved_paise,limited)
+      values($1,'2030-12-31',20,2000,2)`,[id]);
+    assert.deepEqual(await budget("2030-12-31T18:29:59Z"),{day:"2030-12-31",daily_attempts:20,daily_limited:2,reserved:2000});
+    assert.deepEqual(await budget("2030-12-31T18:30:00Z"),{day:"2031-01-01",daily_attempts:0,daily_limited:0,reserved:0});
+    await db().query(`insert into queue_private.whatsapp_pilot_usage(business_id,local_day,attempts,reserved_paise)
+      values($1,'2031-01-01',3,45)`,[id]);
+    assert.deepEqual(await budget("2031-01-01T18:29:59Z"),{day:"2031-01-01",daily_attempts:3,daily_limited:0,reserved:45});
+    assert.deepEqual(await budget("2031-01-01T18:30:00Z"),{day:"2031-01-02",daily_attempts:0,daily_limited:0,reserved:45});
+    await assert.rejects(request(owner,"select * from queue_private.whatsapp_pilot_budget($1,now())",[id]),/permission denied/);
+  });
   test("ETA changes defer and reactivate one reminder; cancellation, pause, skip and rapid calls invalidate stale work", async () => {
     const s = await shop(),
       first = await person(),

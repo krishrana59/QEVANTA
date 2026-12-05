@@ -10,6 +10,7 @@ import { handle, runBatch, sendTestConfirmation } from "../worker/handlers";
 const job: Job = {
   id: randomUUID(),
   business_id: randomUUID(),
+  pilot_authorized: true,
   event_created_at: "2031-06-02T00:00:00Z",
   channel: "whatsapp",
   phone: "+12025550123",
@@ -26,13 +27,12 @@ const env = {
   NOTIFICATION_LIVE_CHANNELS: "whatsapp",
   WA_PILOT_ACTIVATED_AT: "2031-06-01T00:00:00Z",
   WA_PILOT_BUSINESS_ID: job.business_id!,
-  WA_PILOT_RECIPIENT: job.phone,
   NOTIFICATION_PUBLIC_URL: "https://example.test",
   WA_ACCESS_TOKEN: "fixture",
   WA_APP_SECRET: "secret",
   WA_PHONE_NUMBER_ID: "12345",
   WA_VERIFY_TOKEN: "verify",
-  WA_GRAPH_VERSION: "v22.0",
+  WA_GRAPH_VERSION: "v27.0",
   WA_LANGUAGE: "en_US",
   WA_TEMPLATES_JSON: JSON.stringify({
     [job.template]: "queue_called", "boutique.order_created":"order_confirmed",
@@ -248,7 +248,8 @@ test("boutique WhatsApp bodies match the submitted templates exactly", async () 
     const item={...job,business:common[1],reference:common[2],event:template,template,boutique:dates};
     const config={...env,WA_LANGUAGE:"en",WA_TEMPLATES_JSON:env.WA_TEMPLATES_JSON};
     let sent=false;
-    const result=await dispatch(item,config,async (_url,init)=>{
+    const result=await dispatch(item,config,async (url,init)=>{
+      assert.equal(String(url), "https://graph.facebook.com/v27.0/12345/messages");
       const body=JSON.parse(String(init?.body));
       assert.equal(body.biz_opaque_callback_data,item.id);
       assert.deepEqual(body.template,{name,language:{code:"en"},components:[{type:"body",parameters:values.map(text=>({type:"text",text}))}]});
@@ -300,13 +301,13 @@ test("standalone batches and the manual confirmation enforce the same pilot poli
   for (const manual of [false,true]) {
     const run = (rpc: Parameters<typeof runBatch>[0], settings: typeof config, send: typeof fetch) =>
       manual ? sendTestConfirmation(rpc, settings, job.id, send) : runBatch(rpc, settings, 5, send);
-    for (const change of [{WA_PILOT_BUSINESS_ID:""}, {WA_PILOT_RECIPIENT:""}, {WA_PILOT_ACTIVATED_AT:""},
+    for (const change of [{WA_PILOT_BUSINESS_ID:""}, {WA_PILOT_ACTIVATED_AT:""},
       {WA_PILOT_ACTIVATED_AT:"2031-02-30T00:00:00Z"}])
       await assert.rejects(run(async()=>assert.fail("unexpected claim"), {...config,...change},
         async()=>assert.fail("unexpected dispatch")), /pilot/i);
     const cases = [
       { fields:{business_id:randomUUID()}, allowed:false },
-      { fields:{phone:"+12025550124"}, allowed:false },
+      { fields:{pilot_authorized:false}, allowed:false },
       { fields:{event_created_at:undefined}, allowed:false },
       { fields:{event_created_at:"2031-05-31T23:59:59Z"}, allowed:false },
       { fields:{event_created_at:config.WA_PILOT_ACTIVATED_AT}, allowed:false },
@@ -315,8 +316,13 @@ test("standalone batches and the manual confirmation enforce the same pilot poli
     for (const {fields, allowed} of cases) {
       let outcome, submissions = 0;
       const rpc: Parameters<typeof runBatch>[0] = async (name,args) => {
-        if (name === "claim_whatsapp_confirmation" || name === "claim_notifications") return [{job:job.id,claim:randomUUID()}];
-        if (name === "prepare_pilot_notification") return {...job,event:"order_created",template:"standard.order_created",...fields};
+        if (name === "whatsapp_pilot_can_run") return true;
+        if (name === "claim_boutique_pilot_confirmation" || name === "claim_notifications") return [{job:job.id,claim:randomUUID()}];
+        if (name === "prepare_boutique_pilot_notification") {
+          assert.equal(args.shop, job.business_id);
+          assert.equal(args.activated_after, "2031-06-01T00:00:00.000Z");
+          return {...job,event:"order_created",template:"standard.order_created",...fields};
+        }
         if (name === "finish_notification") outcome = args.outcome;
         return null;
       };
