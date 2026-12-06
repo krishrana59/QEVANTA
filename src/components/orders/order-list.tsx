@@ -18,6 +18,7 @@ import { OrderDetailPanel } from "./order-detail";
 import { ArrowLeft, ArrowRight, Filter, Search } from "lucide-react";
 import { OwnerOrderTable } from "./owner-order-table";
 import { OwnerEmpty, OwnerLoading } from "../platform/owner-ui";
+import { OrderMeasurementSnapshot } from "../platform/customer-measurements";
 export function OrderList({
   shop,
   initialOrder = null,
@@ -86,6 +87,7 @@ export function OrderList({
             owner={Boolean(shop)}
           />
         )}
+        {shop && boutiqueOwner && <OrderMeasurementSnapshot shop={shop} order={selected} />}
       </div>
     );
   const searchField = <input type="search" name="search" defaultValue={filters.search_text}

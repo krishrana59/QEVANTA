@@ -88,11 +88,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     secret = crypto.randomBytes(36).toString("hex"),
     owner = crypto.randomUUID(),
     customer = crypto.randomUUID();
+  const databaseDir = await fs.mkdtemp(path.join(os.tmpdir(), "queueless-rest-"));
   const cluster = new Embedded({
-    databaseDir: await fs.mkdtemp(path.join(os.tmpdir(), "queueless-rest-")),
+    databaseDir,
     port: 45824,
     password: pw,
-    persistent: false,
+    persistent: true,
     postgresFlags: [
       "-c",
       "wal_level=logical",
@@ -347,9 +348,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       await wait(250);
     }
     if (adminPreview || ownerPreview) {
-      const [boutique, alterations] = await seedAdminPreview(pg, ownerSession);
+      const [boutique, alterations, salon] = await seedAdminPreview(pg, ownerSession);
       if (ownerPreview) {
         await seedOwnerPreview(pg, owner, boutique);
+        await seedCrmPreview(pg, owner, boutique, salon);
         console.log("Local owner preview: " + base + "/owner/?business=" + boutique + " (owner@example.test, fixture code 123456)");
       } else {
         await pg.query("insert into queue_private.platform_admins values ($1)", [buyer]);
@@ -378,7 +380,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     if (ownerRedesign) {
       const [boutique,, salon] = await seedAdminPreview(pg, ownerSession);
       await seedOwnerPreview(pg, owner, boutique);
+      await seedCrmPreview(pg, owner, boutique, salon);
       await checkOwnerRedesign(browser, base, boutique, salon, staleOwnerSession);
+      await checkCrm(browser, base, boutique, salon, pg, buyer, buyerSession);
       assert.deepEqual(errors, []);
       return;
     }
@@ -490,7 +494,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await menu.click();
     const boutiqueNav = o.getByRole("navigation", { name: "Business navigation" });
     assert.deepEqual(await boutiqueNav.getByRole("link").allTextContents(),
-      ["Dashboard", "Orders", "Notifications", "Settings"]);
+      ["Dashboard", "Orders", "Customers", "Notifications", "Settings"]);
     assert.equal(await boutiqueNav.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current"), "page");
     await o.keyboard.press("Escape");
     assert.equal(await o.getByRole("link", { name: /Customer website|Register another business/i }).count(), 0);
@@ -853,6 +857,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     rest?.kill();
     await pg?.end();
     await cluster.stop();
+    // Windows can briefly retain handles after the fixture's Postgres process exits.
+    await fs.rm(databaseDir,{recursive:true,force:true,maxRetries:6,retryDelay:125});
   }
 })().catch((e) => {
   console.error(e);
@@ -1079,6 +1085,195 @@ async function seedOwnerPreview(pg, owner, boutique) {
     insert into queue_private.whatsapp_pilot_recipients(business_id,fingerprint,source_order,authorized_by)
     select business_id,customer_fingerprint,id,$2 from queue_private.service_orders where business_id=$1
     order by order_no desc limit 1`,[boutique,owner]);
+}
+
+async function seedCrmPreview(pg, owner, boutique, salon) {
+  await pg.query(`
+    insert into queue_private.crm_customers(business_id,name,phone,notes,email)
+    values($1,'Meera K.','+919000000001','Prefers a relaxed fit.','meera@example.test'),($1,'Aarav S.','+919000000001','Shared family mobile.',''),
+      ($1,'Nisha B.','+919123450012','Call before the next fitting.',''),($2,'Ira M.','+919000000002','Prefers morning visits.','');
+  `,[boutique,salon]);
+  const {rows:[meera]}=await pg.query("select id from queue_private.crm_customers where business_id=$1 and name='Meera K.'",[boutique]);
+  const {rows:[profile]}=await pg.query(`
+    insert into queue_private.crm_measurements(business_id,customer_id,version) values($1,$2,2) returning id`,[boutique,meera.id]);
+  await pg.query(`insert into queue_private.crm_measurement_versions
+    (business_id,profile_id,version,label,unit,fields,notes,recorded_by)
+    values($1,$2,1,'Blouse','cm','{"Chest":90,"Waist":71}','First fitting',$3),
+      ($1,$2,2,'Blouse','cm','{"Chest":92,"Waist":72}','Allow ease at the sleeve',$3)`,[boutique,profile.id,owner]);
+  await pg.query(`
+    with selection as (
+      select o.id,c.id contact,c.phone,row_number() over(partition by c.id order by o.created_at desc,o.id) rank
+      from queue_private.service_orders o join queue_private.crm_customers c on c.business_id=o.business_id and c.name=o.customer_name
+      where o.business_id=$1
+    )
+    update queue_private.service_orders o set
+      customer_phone=s.phone,customer_fingerprint=queue_private.phone_fingerprint(substring(s.phone from 2)),
+      crm_customer_id=case when s.rank<=4 and o.customer_name<>'Nisha B.' then s.contact end
+    from selection s where o.id=s.id`,[boutique]);
+  await pg.query(`
+    insert into queue_private.upi_payments(id,business_id,order_id,amount,status,submitted_by,verified_by,verified_at)
+      select gen_random_uuid(),business_id,id,12000,'confirmed',$3,$3,now()
+      from queue_private.service_orders where business_id=$1 and crm_customer_id=$2 order by created_at desc,id limit 1`,[boutique,meera.id,owner]);
+  await pg.query(`
+    insert into queue_private.crm_order_measurements(business_id,order_id,profile_id,version)
+      select business_id,id,$3,1 from queue_private.service_orders where business_id=$1 and crm_customer_id=$2
+      order by created_at desc,id limit 1`,[boutique,meera.id,profile.id]);
+  await pg.query(`
+    with garment as (
+      insert into queue_private.crm_measurements(business_id,customer_id) values($1,$2) returning id
+    )
+    , version as (
+      insert into queue_private.crm_measurement_versions(business_id,profile_id,version,label,unit,fields,notes,recorded_by)
+      select $1,id,1,'Kurta','in','{"Shoulder":14,"Sleeve length":18,"Garment length":41}','Three-quarter sleeves',$3
+      from garment returning profile_id
+    )
+    insert into queue_private.crm_order_measurements(business_id,order_id,profile_id,version,position)
+    select $1,o.id,v.profile_id,1,2 from version v cross join lateral (
+      select id from queue_private.service_orders where business_id=$1 and crm_customer_id=$2 order by created_at desc,id limit 1
+    ) o`,[boutique,meera.id,owner]);
+  await pg.query(`with visit as (
+    update public.queue_tokens set customer_name='Ira M.' where id=(select id from public.queue_tokens
+      where business_id=$1 order by created_at desc limit 1) returning id
+    )
+    insert into queue_private.crm_queue_links(business_id,token_id,customer_id)
+      select $1,visit.id,c.id from visit cross join queue_private.crm_customers c where c.business_id=$1 and c.name='Ira M.'`,[salon]);
+}
+
+async function checkCrm(browser,base,boutique,salon,pg,buyer,buyerSession) {
+  const context=await localContext(browser,{viewport:{width:1440,height:920}});
+  try {
+    const page=await context.newPage();
+    await page.goto(base+"/owner/?business="+boutique+"&view=customers");
+    await page.getByLabel("Business email").fill("owner@example.test");
+    await page.getByRole("button",{name:"Request email code"}).click();
+    await page.getByLabel("Email code for owner@example.test").fill("123456");
+    await page.getByRole("button",{name:"Verify OTP",exact:true}).click();
+    const directory=page.getByRole("table",{name:"Customer directory"});
+    await directory.getByText("Meera K.",{exact:true}).waitFor();
+    for (const width of [320,390,768,1280,1440,1920]) {
+      await page.setViewportSize({width,height:900});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const widths=await page.locator(".owner-crm-directory-metrics .owner-metric").evaluateAll(cards=>cards.map(card=>card.getBoundingClientRect().width));
+      assert.equal(widths.length,3);
+      assert.ok(Math.max(...widths)-Math.min(...widths)<1);
+    }
+    assert.equal(await directory.getByRole("columnheader",{name:"Outstanding",exact:true}).count(),1);
+    await page.getByRole("button",{name:"Add customer",exact:true}).click();
+    const add=page.getByRole("dialog",{name:"Add customer"});
+    await add.waitFor();
+    assert.equal(await add.getByRole("checkbox",{name:/number is shared/}).count(),0);
+    await add.getByLabel("Customer phone").fill("90000 00001");
+    await add.getByRole("checkbox",{name:/number is shared/}).waitFor();
+    await page.keyboard.press("Escape");
+    await add.waitFor({state:"hidden"});
+    await page.getByRole("button",{name:"Previous Orders"}).click();
+    await page.getByRole("heading",{name:"Previous Orders"}).waitFor();
+    await page.getByRole("listitem").filter({hasText:"Nisha B."}).getByRole("button",{name:"Link customer"}).first().click();
+    const link=page.getByRole("dialog",{name:/^Link SO-/});
+    assert.ok(await link.getByRole("button",{name:"Confirm link"}).isDisabled());
+    await link.getByRole("combobox",{name:/Customer to link/}).selectOption({label:"Nisha B."});
+    await link.getByRole("checkbox",{name:/I confirm/}).check();
+    await link.getByRole("button",{name:"Confirm link"}).click();
+    await page.getByRole("heading",{name:"Nisha B.",exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Order history"}).waitFor();
+    await page.getByRole("link",{name:"Back to customers"}).click();
+    await page.getByRole("button",{name:"Directory",exact:true}).click();
+    await page.getByRole("row").filter({hasText:"Meera K."}).getByRole("link",{name:"View profile"}).click();
+    await page.getByRole("heading",{name:"Measurement profiles"}).waitFor();
+    await page.getByText("Measurement history",{exact:true}).click();
+    await page.getByText("Blouse · Version 1",{exact:true}).waitFor();
+    await page.getByRole("link",{name:"New Order",exact:true}).click();
+    assert.equal(await page.getByLabel("Customer name").inputValue(),"Meera K.");
+    const savedProfiles=page.getByRole("combobox",{name:"Add saved measurement profile"});
+    await savedProfiles.selectOption({label:"Blouse · cm"});
+    await savedProfiles.selectOption({label:"Kurta · in"});
+    const selection=page.getByRole("list",{name:"Measurements for this order"});
+    assert.equal(await selection.getByRole("listitem").count(),2);
+    for (const width of [320,390,768,1440,1920]) {
+      await page.setViewportSize({width,height:900});
+      assert.ok(await selection.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+    }
+    await selection.getByRole("button",{name:"Remove measurements for Kurta"}).click();
+    await savedProfiles.selectOption({label:"Kurta · in"});
+    await selection.getByRole("button",{name:"Edit measurements for Blouse"}).click();
+    await page.getByLabel("Bust / chest",{exact:true}).fill("93");
+    await page.getByRole("button",{name:"Save measurements"}).click();
+    await page.getByText("Measurements saved and selected.",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("checkbox",{name:/Customer agrees to WhatsApp/}).isChecked(),false);
+    await page.getByRole("button",{name:"Add measurement profile"}).click();
+    await page.getByLabel("Profile name").fill("Matching trousers");
+    await page.getByLabel("Waist",{exact:true}).fill("76");
+    await page.getByRole("button",{name:"Use these measurements"}).click();
+    await page.getByLabel("Service description").fill("Fitting");
+    await page.getByLabel("Delivery date",{exact:true}).fill("2031-05-01");
+    await page.getByLabel("Estimated price").fill("1200");
+    await page.getByRole("button",{name:"Create order",exact:true}).click();
+    await page.getByRole("heading",{name:"Order measurements",exact:true}).waitFor();
+    await page.getByText("Blouse · Version 3",{exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Kurta · Version 1",exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Matching trousers · Version 1",exact:true}).waitFor();
+    await page.goto(base+"/owner/?business="+boutique+"&view=new");
+    await page.getByLabel("Customer phone with country code").fill("90000 00001");
+    await page.getByText("This number matches more than one customer",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Use customer Aarav S.",exact:true}).click();
+    assert.equal(await page.getByLabel("Customer name").inputValue(),"Aarav S.");
+    await page.getByLabel("Customer phone with country code").fill("91234 50018");
+    await page.getByText("A customer profile will be saved when you create the order.").waitFor();
+    await page.getByLabel("Customer name").fill("Pooja N.");
+    await page.getByRole("button",{name:"Add measurement profile"}).click();
+    assert.ok(await page.getByRole("button",{name:"Create order",exact:true}).isDisabled());
+    await page.getByLabel("Profile name").fill("Kurta fitting");
+    await page.getByLabel("Shoulder",{exact:true}).fill("36");
+    await page.getByRole("button",{name:"Add custom measurement"}).click();
+    await page.getByLabel("Measurement 1",{exact:true}).fill("Cuff");
+    await page.getByLabel("Value",{exact:true}).fill("17");
+    await page.getByRole("button",{name:"Use these measurements"}).click();
+    await page.getByRole("button",{name:"Add measurement profile"}).click();
+    await page.getByLabel("Profile name").fill("Jacket fitting");
+    await page.getByLabel("Shoulder",{exact:true}).fill("39");
+    await page.getByLabel("Measurement notes").fill("Private garment adjustment");
+    await page.getByRole("button",{name:"Use these measurements"}).click();
+    await page.getByLabel("Private internal note (optional)").fill("Private order adjustment");
+    await page.getByLabel("Customer-visible note (optional)").fill("Bring your receipt");
+    await page.getByLabel("Service description").fill("Kurta fitting");
+    await page.getByLabel("Delivery date",{exact:true}).fill("2031-05-01");
+    await page.getByLabel("Estimated price").fill("1450");
+    await page.getByRole("button",{name:"Create order",exact:true}).click();
+    await page.getByRole("heading",{name:"Kurta fitting · Version 1"}).waitFor();
+    await page.getByRole("heading",{name:"Jacket fitting · Version 1"}).waitFor();
+    await pg.query("insert into queue_private.customer_whatsapp_links(user_id,phone) values($1,'+919123450018')",[buyer]);
+    const publicContext=await localContext(browser,{viewport:{width:390,height:844}});
+    try {
+      await publicContext.addInitScript(session=>localStorage.setItem("sb-127-auth-token",JSON.stringify(session)),buyerSession);
+      const tracking=await publicContext.newPage();
+      let privateReads=0;
+      tracking.on("request",req=>{if (req.url().includes("/rpc/crm_")) privateReads++;});
+      await tracking.goto(base+"/orders/");
+      await tracking.locator("article").filter({hasText:"Kurta fitting"}).getByRole("button",{name:"Track order"}).click();
+      await tracking.getByText("Bring your receipt",{exact:true}).waitFor();
+      assert.equal(await tracking.getByText(/Private (garment|order) adjustment|Jacket fitting|Order measurements/).count(),0);
+      assert.equal(privateReads,0);
+    } finally { await publicContext.close(); }
+    await page.goto(base+"/owner/?business="+boutique+"&view=customers");
+    await page.getByRole("row").filter({hasText:"Pooja N."}).getByRole("link",{name:"View profile"}).click();
+    await page.getByRole("heading",{name:"Kurta fitting",exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Jacket fitting",exact:true}).waitFor();
+    await page.goto(base+"/owner/?business="+salon+"&view=customers");
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole("row").filter({hasText:"Ira M."}).getByRole("link",{name:"View profile"}).click();
+    await page.getByRole("heading",{name:"Queue history"}).waitFor();
+    assert.equal(await page.getByRole("heading",{name:"Measurement profiles"}).count(),0);
+    await page.getByLabel("Customer actions").click();
+    await page.getByRole("button",{name:"Archive customer",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm archive",exact:true}).click();
+    await page.getByText("Customer archived.",{exact:true}).waitFor();
+    await page.getByLabel("Customer actions").click();
+    await page.getByRole("button",{name:"Restore customer",exact:true}).click();
+    await page.getByRole("button",{name:"Confirm restore",exact:true}).click();
+    await page.getByText("Customer restored.",{exact:true}).waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified the CRM directory, shared numbers, multi-garment snapshots, private tracking and mobile queue profiles.");
+  } finally { await context.close(); }
 }
 
 async function checkAdmin(browser,base,pg,ownerSession,adminSession,adminId) {
@@ -1512,7 +1707,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   const salonMenu = ownerPage.getByRole("button", { name: "Menu", exact: true });
   await salonMenu.click();
   assert.deepEqual(await ownerPage.getByRole("navigation", { name: "Business navigation" })
-    .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Notifications", "Settings"]);
+    .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Customers", "Notifications", "Settings"]);
   await ownerPage.keyboard.press("Escape");
   await clickBusinessNav(ownerPage, "Settings");
   await ownerPage.getByText("Business plan",{exact:true}).click();

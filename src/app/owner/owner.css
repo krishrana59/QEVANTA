@@ -439,6 +439,58 @@
 .owner-app .qr-panel canvas { display: block; width: min(100%, 13rem) !important; height: auto !important; aspect-ratio: 1; }
 .owner-app .qr-panel > .text-link { display: inline-flex; min-height: 40px; align-items: center; }
 .owner-app .owner-payment-settings .form-panel > label { margin-block: .2rem; }
+.owner-app .owner-crm-filters {
+  grid-template-columns: minmax(12rem, 1.5fr) repeat(2, minmax(8rem, 1fr)) auto;
+  align-items: end;
+}
+.owner-app .owner-crm-history-search { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.owner-app .owner-crm-editor { border: 1px solid var(--line); border-radius: 12px; padding: .85rem; }
+.owner-app .owner-crm-measure-row { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) auto; gap: .55rem; align-items: end; }
+.owner-app .owner-crm-measure-row button { min-height: 44px; }
+.owner-app .owner-crm-measurement { padding-top: .85rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.owner-app .owner-crm-order-selections li { flex-wrap: wrap; }
+.owner-app .owner-crm-order-selections li > div { min-width: 0; overflow-wrap: anywhere; }
+.owner-app .owner-crm-order-selections .inline-actions { margin-top: 0; }
+.owner-app .owner-crm-order-selections button { min-height: 44px; }
+.owner-app .owner-measure-fields { display: grid; gap: .55rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.owner-app .owner-measure-fields > div { padding: .65rem .75rem; background: var(--surface-soft); border-radius: 8px; }
+.owner-app .owner-measure-fields dt { color: var(--muted); font-size: .82rem; }
+.owner-app .owner-measure-fields dd { margin: .16rem 0 0; font-weight: 700; }
+.owner-app .owner-crm-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.owner-app .owner-crm-directory-metrics .owner-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.owner-app .owner-crm-table { table-layout: auto; }
+.owner-app .owner-crm-phone { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.owner-app .owner-crm-profile-card { display: grid; gap: 1.25rem; }
+.owner-app .owner-crm-profile .owner-metric dd { overflow-wrap: anywhere; }
+.owner-app .owner-crm-identity { display: flex; align-items: center; gap: .85rem; min-width: 0; }
+.owner-app .owner-crm-identity h2 { font-size: clamp(1.35rem, 3vw, 2rem); overflow-wrap: anywhere; }
+.owner-app .owner-crm-identity p { display: flex; flex-wrap: wrap; gap: .2rem .75rem; overflow-wrap: anywhere; }
+.owner-app .owner-crm-avatar {
+  display: grid; place-items: center; flex: 0 0 auto; width: 3.5rem; height: 3.5rem; border-radius: 1rem;
+  background: var(--accent-surface); color: var(--accent-text); font-size: 1.2rem; font-weight: 800;
+}
+.owner-app .owner-crm-profile-meta {
+  display: flex; flex-wrap: wrap; gap: .75rem 2rem; border-top: 1px solid var(--line); padding-top: 1rem;
+}
+.owner-app .owner-crm-profile-meta dt { color: var(--muted); font-size: .78rem; }
+.owner-app .owner-crm-profile-meta dd { margin-top: .2rem; font-weight: 650; }
+.owner-app .owner-crm-overflow { position: relative; }
+.owner-app .owner-crm-overflow summary { list-style: none; cursor: pointer; }
+.owner-app .owner-crm-overflow summary::-webkit-details-marker { display: none; }
+.owner-app .owner-crm-overflow > div {
+  position: absolute; right: 0; top: calc(100% + .35rem); z-index: 2; min-width: 10.5rem; padding: .3rem;
+  background: var(--surface); border: 1px solid var(--control-border); border-radius: .6rem;
+  box-shadow: 0 8px 28px #0003;
+}
+.owner-app .owner-crm-overflow button { min-height: 40px; width: 100%; text-align: left; padding: 0 .65rem; border-radius: .35rem; }
+.owner-app .owner-crm-overflow button:is(:hover,:focus-visible) { background: var(--surface-soft); }
+.owner-app .owner-crm-dialog { max-height: min(90dvh, 42rem); overflow: auto; }
+.owner-app .owner-crm-dialog[open] { display: grid; gap: .85rem; }
+.owner-app .owner-crm-dialog .form-panel { gap: .65rem; }
+.owner-app .owner-crm-orders li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, auto) minmax(7rem, auto); }
+.owner-app .owner-crm-orders li > div:first-child > strong { display: block; margin-top: .24rem; }
+.owner-app .owner-crm-order-money { text-align: right; font-variant-numeric: tabular-nums; }
+.owner-app .owner-crm-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem,100%),1fr)); gap: .7rem; }
 .owner-app :is(.panel, .order-details) > .form-panel { margin-top: .85rem; }
 .owner-app .form-panel { gap: .85rem; }
 .owner-app .form-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -474,6 +526,7 @@
   .owner-app .owner-sidebar { display: none; }
   .owner-app .owner-menu { display: inline-grid; }
   .owner-app .owner-topbar { min-height: 60px; }
+  .owner-app .owner-crm-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 630px) {
   .owner-app .owner-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -506,6 +559,10 @@
 }
 @media (max-width: 365px) {
   .owner-app .form-pair { grid-template-columns: minmax(0, 1fr); }
+  .owner-app :is(.owner-crm-filters,.owner-crm-history-search) { grid-template-columns: minmax(0,1fr); }
+  .owner-app .owner-crm-directory-metrics .owner-metrics { grid-template-columns: minmax(0,1fr); }
+  .owner-app .owner-crm-orders li { grid-template-columns: minmax(0,1fr) auto; }
+  .owner-app .owner-crm-order-money { grid-column: 1 / -1; text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) {
   .owner-app .owner-drawer[open], .owner-app .owner-loading i { animation: none; }

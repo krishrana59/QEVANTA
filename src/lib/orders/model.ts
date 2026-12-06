@@ -114,6 +114,12 @@ export const initialOrderFilters: OrderFilters = {
   page: 0,
 };
 export type CreateOrder = {
+  crm?: {
+    mode: "existing" | "new" | "unlinked";
+    customer?: string;
+    shared_phone?: boolean;
+    measurements?: import("@/lib/crm").MeasurementSelection[];
+  };
   whatsapp_consent?: true;
   name: string;
   phone: string;

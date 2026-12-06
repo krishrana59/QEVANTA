@@ -28,6 +28,16 @@ export const discoveryCategory = {
 export const usesQueue = (category: string) =>
   ["Barber", "Salon", "Clinic", "Restaurant"].includes(category);
 export type PlatformArgs = {
+  crm_read: { shop: string; view_name: "directory" | "profile" | "history" | "snapshot" | "snapshots"; target?: string;
+    search_term?: string; bucket?: string; page_no?: number; order_by?: string };
+  crm_find_customers: { shop: string; number: string };
+  crm_save_customer: { shop: string; target: string | null; expected: number | null;
+    details: { name: string; phone: string; email: string; notes: string; shared_phone: boolean;
+      history?: { kind: "order" | "queue"; id: string } } };
+  crm_archive_customer: { shop: string; target: string; expected: number; archive: boolean };
+  crm_save_measurement: { shop: string; target: string; profile: string | null; expected: number | null;
+    details: { label: string; unit: string; fields: Record<string, number>; notes: string } };
+  crm_link_history: { shop: string; target: string; kind: "order" | "queue"; activity: string };
   save_upi_qr: { shop: string; image_data: string };
   upi_dashboard: { shop: string };
   order_payments: { ticket: string; owner_view: boolean };

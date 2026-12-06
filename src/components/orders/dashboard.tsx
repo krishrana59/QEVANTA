@@ -15,6 +15,10 @@ import { dashboardUrl } from "../platform/dashboard-modules";
 import { OrderSettings } from "./settings";
 import { OwnerLoading } from "../platform/owner-ui";
 import { orderBuckets, type OrderBucket } from "@/lib/orders/model";
+import { crmProfile } from "@/lib/crm";
+import { usePlatformRead } from "../platform/shared";
+import { z } from "zod";
+import type { OrderWorkspace } from "@/lib/orders/model";
 export function OrderDashboard() {
   const { user, ready } = useQueueSession();
   return (
@@ -62,10 +66,18 @@ export function OwnerOrders({ shop, view }: { shop: string; view: "orders" | "ne
   if (view === "settings") return workspace.manager
     ? <OrderSettings workspace={workspace} refresh={r.refresh} />
     : <p role="alert">Owner access required.</p>;
-  if (view === "new") return <CreateOrderForm workspace={workspace} onCreated={(id) => {
-    setCreated(id);
-    router.replace(dashboardUrl(shop, "orders") + "&order=" + id);
-  }} />;
+  if (view === "new") {
+    const selected = params.get("customer");
+    const onCreated = (id: string) => {
+      setCreated(id);
+      router.replace(dashboardUrl(shop, "orders") + "&order=" + id);
+    };
+    if (selected && workspace.manager) {
+      if (!z.uuid().safeParse(selected).success) return <p role="alert">Customer unavailable.</p>;
+      return <CustomerOrderForm key={selected} workspace={workspace} customer={selected} onCreated={onCreated} />;
+    }
+    return <CreateOrderForm workspace={workspace} onCreated={onCreated} />;
+  }
   function changeBucket(next: OrderBucket) {
     const search = new URLSearchParams(params);
     if (next === "all") search.delete("bucket");
@@ -80,4 +92,14 @@ export function OwnerOrders({ shop, view }: { shop: string; view: "orders" | "ne
       boutiqueOwner={workspace.manager === true && workspace.category === "Boutique & Tailoring"}
       ownerPayments={workspace.manager !== false} />
   </>;
+}
+
+function CustomerOrderForm({ workspace, customer, onCreated }: {
+  workspace: OrderWorkspace; customer: string; onCreated: (id: string) => void;
+}) {
+  const r = usePlatformRead("crm_read", { shop: workspace.business_id, view_name: "profile", target: customer }, crmProfile);
+  if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
+  if (!r.data) return <OwnerLoading label="Loading customer for this order…" />;
+  if (r.data.contact.archived_at) return <p role="alert">Restore this customer before starting a new order.</p>;
+  return <CreateOrderForm workspace={workspace} initialCustomer={r.data.contact} onCreated={onCreated} />;
 }

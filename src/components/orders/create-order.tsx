@@ -10,6 +10,33 @@ import {
   type CreateOrder,
 } from "@/lib/orders/model";
 import { ResultMessage, useOrderAction } from "./use-order-action";
+import { crmMatches, formatCrmPhone, normalizeCrmPhone, type CrmContact } from "@/lib/crm";
+import { usePlatformRead } from "../platform/shared";
+import { OrderMeasurements, type OrderMeasurementChoice } from "../platform/customer-measurements";
+import { useCustomerLookupPhone } from "../platform/customer-lookup";
+import { LoadProblem } from "../live/queue-ui";
+
+type ChosenCustomer = Pick<CrmContact, "id" | "name" | "phone">;
+function RecognizeCustomer({ shop, phone, choose, shared, onShared }: {
+  shop: string; phone: string; choose: (customer: ChosenCustomer) => void;
+  shared: boolean; onShared: (shared: boolean) => void;
+}) {
+  const r = usePlatformRead("crm_find_customers", { shop, number: phone }, crmMatches);
+  if (r.error) return <LoadProblem message={r.error} retry={r.refresh} />;
+  if (!r.data) return <p role="status">Checking saved customers…</p>;
+  if (!r.data.length) return <p className="owner-muted">A customer profile will be saved when you create the order.</p>;
+  return <div className="owner-consent">
+    <strong>{r.data.length > 1 ? "This number matches more than one customer" : "Saved customer found"}</strong>
+    <p className="owner-muted">Choose the customer this order is for.</p>
+    <ul className="owner-deliveries">{r.data.map(c => <li key={c.id}>
+      <span>{c.name}{c.archived ? " · Archived" : ""}</span>
+      {!c.archived && <button type="button" className="button secondary" aria-label={"Use customer " + c.name}
+        onClick={() => choose(c)}>Use customer</button>}
+    </li>)}</ul>
+    <label className="checkbox"><input type="checkbox" checked={shared}
+      onChange={e => onShared(e.target.checked)} /> This number is shared with a different customer.</label>
+  </div>;
+}
 export function OrderCategorySelect({
   value,
   onChange,
@@ -34,12 +61,22 @@ export function OrderCategorySelect({
 export function CreateOrderForm({
   workspace,
   onCreated,
+  initialCustomer,
 }: {
   workspace: OrderWorkspace;
   onCreated: (id: string) => void;
+  initialCustomer?: ChosenCustomer;
 }) {
   const a = useOrderAction();
   const [category, setCategory] = useState(workspace.category);
+  const [name, setName] = useState(initialCustomer?.name ?? "");
+  const [phone, setPhone] = useState(initialCustomer?.phone ?? "");
+  const lookup = useCustomerLookupPhone(phone);
+  const [selected, setSelected] = useState<ChosenCustomer | null>(initialCustomer ?? null);
+  const [shared, setShared] = useState(false);
+  const [unlinked, setUnlinked] = useState(false);
+  const [measurements, setMeasurements] = useState<OrderMeasurementChoice[]>([]);
+  const [editingMeasurement, setEditingMeasurement] = useState(false);
   const [estimate, setEstimate] = useState(""),
     [advance, setAdvance] = useState("0");
   const [items, setItems] = useState<
@@ -47,6 +84,12 @@ export function CreateOrderForm({
   >([]);
   const [whatsappConsent, setWhatsappConsent] = useState(false);
   const canRecordConsent = workspace.manager && workspace.category === "Boutique & Tailoring" && category === "Boutique & Tailoring";
+  function clearSelection() {
+    setSelected(null);setWhatsappConsent(false);setMeasurements([]);setShared(false);setEditingMeasurement(false);
+  }
+  function choose(customer: ChosenCustomer) {
+    clearSelection();setUnlinked(false);setSelected(customer);setName(customer.name);setPhone(customer.phone);
+  }
   let balance: string = "—";
   try {
     const value = toPaise(estimate) - toPaise(advance);
@@ -56,14 +99,24 @@ export function CreateOrderForm({
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (editingMeasurement) { a.setError("Save or cancel the measurements before creating the order."); return; }
     const f = new FormData(e.currentTarget);
     const field = (k: string) => String(f.get(k) ?? "").trim();
     let payload: CreateOrder;
     try {
+      const number = normalizeCrmPhone(field("phone"));
+      if (!number) throw new Error("Enter a valid Indian mobile number or a number with country code.");
+      const profileSelection = canRecordConsent && measurements.length ? {
+        measurements: measurements.map(choice => "draft" in choice
+          ? {draft:choice.draft} : {profile:{id:choice.id,version:choice.version}}),
+      } : {};
       payload = {
         ...(canRecordConsent && whatsappConsent ? { whatsapp_consent: true } : {}),
+        ...(workspace.manager ? { crm: unlinked ? { mode: "unlinked" as const } : selected
+          ? { mode: "existing" as const, customer: selected.id, ...profileSelection }
+          : { mode: "new" as const, shared_phone: shared, ...profileSelection } } : {}),
         name: field("name"),
-        phone: field("phone"),
+        phone: number,
         category,
         description: field("description"),
         date: field("date"),
@@ -106,20 +159,25 @@ export function CreateOrderForm({
         <h2>Customer details</h2>
         <div className="form-pair">
           <label>
-            Customer name
-            <input name="name" required maxLength={100} />
-          </label>
-          <label>
             Customer phone with country code
             <input
               type="tel"
               name="phone"
-              onChange={() => setWhatsappConsent(false)}
+              value={selected ? formatCrmPhone(phone) : phone}
+              onChange={e => {setPhone(e.target.value);clearSelection();}}
               autoComplete="off"
-              placeholder="+919876543210"
-              pattern={"\\+[1-9][0-9]{6,14}"}
+              placeholder="+91 98765 43210"
+              maxLength={30}
               required
             />
+          </label>
+          <label>
+            Customer name
+            <input name="name" required maxLength={100} value={name} onChange={e => {
+              setName(e.target.value);
+              if (selected) clearSelection();
+              else {setWhatsappConsent(false);setMeasurements([]);setEditingMeasurement(false);}
+            }} />
           </label>
         </div>
         {canRecordConsent && (
@@ -131,16 +189,24 @@ export function CreateOrderForm({
                 : "Customer agrees to WhatsApp updates for this order"}</span>
             </label>
             {workspace.automatic_whatsapp && <small>
-              Available for Indian mobile numbers. An existing agreement for future orders still applies until the customer opts out.
+              Available for Indian mobile numbers. Future consent is reused only for the same linked customer and number.
             </small>}
           </div>
         )}
+        {workspace.manager && (selected ? <p className="confirmation" role="status">Linked to {selected.name}</p> : <>
+          {!unlinked && lookup && <RecognizeCustomer key={lookup} shop={workspace.business_id} phone={lookup}
+            choose={choose} shared={shared} onShared={setShared} />}
+          <label className="checkbox"><input type="checkbox" checked={unlinked}
+            onChange={e => {setUnlinked(e.target.checked);setWhatsappConsent(false);setMeasurements([]);setEditingMeasurement(false);}} /> Save this order without a customer profile</label>
+        </>)}
       </section>
       <section className="panel form-panel">
         <h2>Service & delivery</h2>
         <OrderCategorySelect value={category} onChange={value => {
           setCategory(value);
           setWhatsappConsent(false);
+          setMeasurements([]);
+          setEditingMeasurement(false);
         }} />
         <label>
           Service description
@@ -254,9 +320,12 @@ export function CreateOrderForm({
           <textarea name="customer" maxLength={2000} rows={2} />
         </label>
       </section>
+      {!unlinked && canRecordConsent && <OrderMeasurements key={selected?.id ?? JSON.stringify([phone,name])}
+        shop={workspace.business_id} customer={selected?.id} choices={measurements}
+        onChange={setMeasurements} onEditing={setEditingMeasurement} />}
       <div className="owner-form-footer">
         <ResultMessage {...a} />
-        <button className="button primary" disabled={a.busy}>
+        <button className="button primary" disabled={a.busy || editingMeasurement}>
           {a.busy ? "Creating…" : "Create order"}
         </button>
       </div>
