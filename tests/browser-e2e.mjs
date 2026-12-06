@@ -383,6 +383,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       await seedCrmPreview(pg, owner, boutique, salon);
       await checkOwnerRedesign(browser, base, boutique, salon, staleOwnerSession);
       await checkCrm(browser, base, boutique, salon, pg, buyer, buyerSession);
+      await checkOfflineFallback(browser);
       assert.deepEqual(errors, []);
       return;
     }
@@ -864,6 +865,44 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   console.error(e);
   process.exitCode = 1;
 });
+
+async function checkOfflineFallback(browser) {
+  const [worker, offline] = await Promise.all([
+    fs.readFile(path.join(staticExport,"sw.js")),
+    fs.readFile(path.join(staticExport,"offline.html")),
+  ]);
+  const server=http.createServer((req,res)=>{
+    if (req.url==="/sw.js") return res.writeHead(200,{"content-type":"text/javascript","cache-control":"no-cache"}).end(worker);
+    if (req.url==="/offline.html") return res.writeHead(308,{location:"/offline"}).end();
+    if (req.url==="/offline") return res.writeHead(200,{"content-type":"text/html"}).end(offline);
+    res.writeHead(200,{"content-type":"text/html"}).end("<title>Owner workspace</title><h1>Online dashboard</h1>");
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const context=await browser.newContext();
+  try {
+    const page=await context.newPage();
+    await page.goto("http://127.0.0.1:"+server.address().port+"/owner/");
+    await page.evaluate(async()=>{
+      await caches.open("queueless-offline-v3");
+      await navigator.serviceWorker.register("/sw.js");
+    });
+    await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+    assert.equal(await page.evaluate(async()=>{
+      const page=await caches.match("/offline.html");
+      return page?.status===200 && !page.redirected && !(await caches.has("queueless-offline-v3"));
+    }),true);
+    await context.setOffline(true);
+    await page.reload({waitUntil:"domcontentloaded"});
+    await page.getByRole("heading",{name:/offline/i}).waitFor();
+    await context.setOffline(false);
+    await page.reload({waitUntil:"domcontentloaded"});
+    await page.getByRole("heading",{name:"Online dashboard",exact:true}).waitFor();
+    console.log("Verified the service worker recovers after a redirected offline fallback.");
+  } finally {
+    await context.close();
+    server.close();
+  }
+}
 
 async function checkPilotControls(browser,base,pg,ownerSession,order,verifyNavigation=false) {
   await pg.query("insert into queue_private.whatsapp_pilots(business_id,paused) values($1,false)",[order.business_id]);
