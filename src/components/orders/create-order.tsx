@@ -77,6 +77,7 @@ export function CreateOrderForm({
   const [unlinked, setUnlinked] = useState(false);
   const [measurements, setMeasurements] = useState<OrderMeasurementChoice[]>([]);
   const [editingMeasurement, setEditingMeasurement] = useState(false);
+  const [advanceMethod,setAdvanceMethod]=useState<"" | "cash" | "upi">("");
   const [estimate, setEstimate] = useState(""),
     [advance, setAdvance] = useState("0");
   const [items, setItems] = useState<
@@ -91,7 +92,9 @@ export function CreateOrderForm({
     clearSelection();setUnlinked(false);setSelected(customer);setName(customer.name);setPhone(customer.phone);
   }
   let balance: string = "—";
+  let hasAdvance = false;
   try {
+    hasAdvance = toPaise(advance) > 0;
     const value = toPaise(estimate) - toPaise(advance);
     if (value >= 0) balance = currency(value);
   } catch {
@@ -110,7 +113,12 @@ export function CreateOrderForm({
         measurements: measurements.map(choice => "draft" in choice
           ? {draft:choice.draft} : {profile:{id:choice.id,version:choice.version}}),
       } : {};
+      if (hasAdvance && !advanceMethod) throw new Error("Choose how the advance was received.");
       payload = {
+        ...(hasAdvance && advanceMethod ? {
+          advance_method:advanceMethod,
+          ...(advanceMethod==="upi" ? {advance_reference:field("advance_reference")} : {}),
+        } : {}),
         ...(canRecordConsent && whatsappConsent ? { whatsapp_consent: true } : {}),
         ...(workspace.manager ? { crm: unlinked ? { mode: "unlinked" as const } : selected
           ? { mode: "existing" as const, customer: selected.id, ...profileSelection }
@@ -249,6 +257,12 @@ export function CreateOrderForm({
             />
           </label>
         </div>
+        {hasAdvance && <div className="form-pair">
+          <label>Advance payment method<select required value={advanceMethod} onChange={e=>setAdvanceMethod(e.target.value as "" | "cash" | "upi")}>
+            <option value="">Choose a method</option><option value="cash">Cash</option><option value="upi">UPI</option>
+          </select></label>
+          {advanceMethod==="upi" && <label>Advance UPI bank reference<input name="advance_reference" required maxLength={80} /></label>}
+        </div>}
         <div className="owner-balance"><span>Remaining balance</span><strong>{balance}</strong></div>
       </section>
       <section className="panel form-panel">

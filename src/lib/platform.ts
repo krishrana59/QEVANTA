@@ -28,6 +28,9 @@ export const discoveryCategory = {
 export const usesQueue = (category: string) =>
   ["Barber", "Salon", "Clinic", "Restaurant"].includes(category);
 export type PlatformArgs = {
+  finance_overview: { shop:string; period:import("@/lib/finance").FinancePeriod; from_day?:string; to_day?:string };
+  finance_list: { shop:string; view_name:"transactions" | "orders" | "customers"; filters:import("@/lib/finance").FinanceFilters };
+  finance_record: { shop:string; request_key:string; details:import("@/lib/finance").FinanceWrite };
   crm_read: { shop: string; view_name: "directory" | "profile" | "history" | "snapshot" | "snapshots"; target?: string;
     search_term?: string; bucket?: string; page_no?: number; order_by?: string };
   crm_find_customers: { shop: string; number: string };

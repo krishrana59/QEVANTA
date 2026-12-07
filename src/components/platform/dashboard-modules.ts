@@ -1,12 +1,12 @@
 import {
   LayoutDashboard, ClipboardList, Bell, Settings, ListOrdered, History,
-  Scissors, ChartNoAxesCombined, UsersRound,
+  Scissors, ChartNoAxesCombined, UsersRound, Wallet,
 } from "lucide-react";
 import { usesQueue } from "@/lib/platform";
 
 export type DashboardSection =
   | "overview" | "orders" | "new" | "queue" | "history" | "services"
-  | "notifications" | "payments" | "settings" | "analytics" | "customers";
+  | "notifications" | "payments" | "settings" | "analytics" | "customers" | "finance";
 
 export function dashboardUrl(business: string, section: DashboardSection = "overview") {
   return "/owner/?" + new URLSearchParams({ business, view: section });
@@ -20,6 +20,7 @@ const sections = [
   { id: "services", label: "Services", icon: Scissors, capability: "manageQueue" },
   { id: "customers", label: "Customers", icon: UsersRound, capability: "manage" },
   { id: "analytics", label: "Analytics", icon: ChartNoAxesCombined, capability: "analytics" },
+  { id: "finance", label: "Finance", icon: Wallet, capability: "manage" },
   { id: "notifications", label: "Notifications", icon: Bell, capability: "manage" },
   { id: "settings", label: "Settings", icon: Settings, capability: "manage" },
 ] as const;

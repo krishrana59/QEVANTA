@@ -29,6 +29,7 @@ import { NewOrderLink, OrderOverview, QueueOverview } from "./dashboard-overview
 import { OwnerEmpty, OwnerLoading } from "./owner-ui";
 import { Analytics } from "./owner-analytics";
 import { Customers } from "./customers";
+import { Finance } from "./finance";
 import { Brand } from "../brand";
 import { ThemeToggle } from "../theme-toggle";
 import { liveConfigured } from "@/lib/supabase/client";
@@ -192,6 +193,7 @@ function WorkspaceBody({ id, view, staffSettings, account }: {
           {(view === "queue" || view === "services" || view === "history") &&
             <OwnerShop key={view} shop={id} view={view} />}
           {view === "analytics" && <Analytics id={id} max={d.plan.analytics_days} queue={usesQueue(d.profile.category)} />}
+          {view === "finance" && <Finance key={id} shop={id} orders={capabilities.orders} />}
           {view === "notifications" && <Notifications shop={id} owner orderBusiness={!usesQueue(d.profile.category)} />}
           {view === "payments" && <PaymentSettings shop={id} />}
           {view === "settings" && (

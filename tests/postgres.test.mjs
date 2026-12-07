@@ -11,6 +11,7 @@ import { orderTests } from "./service-orders.mjs";
 import { platformTests } from "./platform-db.mjs";
 import { notificationTests } from "./notification-db.mjs";
 import { crmTests } from "./crm-db.mjs";
+import { financeTests } from "./finance-db.mjs";
 import { directorySchema, snapshotSchema } from "../src/lib/queue/model.ts";
 
 let cluster, pool;
@@ -222,6 +223,7 @@ platformTests({
   db: () => pool,
 });
 crmTests({ db: () => pool, request, shop, owner, guest });
+financeTests({ db: () => pool, request, shop, owner, guest, person });
 
 test("concurrent duplicate joins and competing owner controls produce one transition", async () => {
   const s = await shop();

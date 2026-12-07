@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import { platform } from "@/lib/platform";
 import { currency, toPaise } from "@/lib/orders/model";
+import { financeMethods,formatFinanceDay,kindLabel,methodLabel } from "@/lib/finance";
 import { ReadState, usePlatformRead } from "../platform/shared";
 import { ResultMessage, useOrderAction } from "./use-order-action";
 
@@ -24,6 +25,9 @@ const history = z.object({
   balance: z.number(),
   received: z.number(),
   advance: z.number(),
+  adjustments: z.array(z.object({
+    id:z.uuid(),kind:z.enum(["receipt","refund","receipt_reversal"]),amount:z.number(),day:z.iso.date(),method:z.enum(financeMethods),
+  })).default([]),
   history: claim
     .extend({
       status: z.enum(["confirmed", "pending", "rejected"]),
@@ -112,8 +116,8 @@ export function PaymentSettings({ shop }: { shop: string }) {
         </button>
       </section>
       <section className="panel owner-report-details">
-        <h2>Received payments</h2>
-        <p>Recorded advances and owner-confirmed payments.</p>
+        <h2>Net order collections</h2>
+        <p>Recorded advances and confirmed payments after refunds and reversals.</p>
         <dl>
           <div><dt>Today</dt><dd>{currency(d.today)}</dd></div>
           <div><dt>This month</dt><dd>{currency(d.month)}</dd></div>
@@ -206,7 +210,7 @@ export function OrderPayment({
     <section className="panel form-panel">
       <h2>Order payment</h2>
       <strong>Remaining balance · {currency(d.balance)}</strong>
-      <p>Amount received · {currency(d.received)}</p>
+      <p>Net amount received · {currency(d.received)}</p>
       {!owner &&
         d.balance > 0 &&
         (d.qr ? (
@@ -250,7 +254,11 @@ export function OrderPayment({
       {d.advance > 0 && (
         <p>Advance recorded at order creation · {currency(d.advance)}</p>
       )}
-      {!d.advance && !d.history.length && <p>No payments recorded.</p>}
+      {!d.advance && !d.history.length && !d.adjustments.length && <p>No payments recorded.</p>}
+      {d.adjustments.map(row=><article key={row.id}>
+        <strong>{currency(row.kind==="receipt" ? row.amount : -row.amount)} · {kindLabel[row.kind]}</strong>
+        <p>{formatFinanceDay(row.day)} · {methodLabel[row.method]}</p>
+      </article>)}
       {d.history.map((p) => (
         <article key={p.id}>
           <strong>

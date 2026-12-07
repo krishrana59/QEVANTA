@@ -129,6 +129,8 @@ export type CreateOrder = {
   time: string | null;
   estimate: number;
   advance: number;
+  advance_method?: "cash" | "upi";
+  advance_reference?: string;
   internal_note: string;
   customer_note: string;
   items: { label: string; detail: string }[];

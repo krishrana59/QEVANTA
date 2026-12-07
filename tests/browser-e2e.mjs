@@ -306,7 +306,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const text = await response.text();
         const expectedStaleSession = response.status === 401 && req.url === "/rest/v1/rpc/tenant_workspaces"
           && headers.authorization === "Bearer " + staleOwnerSession.access_token;
-        if (response.status >= 400 && !expectedStaleSession && !(
+        const expectedFinanceDuplicate = response.status === 400 && req.url === "/rest/v1/rpc/finance_record"
+          && JSON.parse(body).details?.reference === "fixture-income-partial" && text.includes("UPI bank reference is already recorded");
+        if (response.status >= 400 && !expectedStaleSession && !expectedFinanceDuplicate && !(
           (response.status === 401 || response.status === 403) && req.url === "/rest/v1/rpc/platform_admin_read"))
           errors.push("RPC returned " + response.status + " for " + req.url);
         res
@@ -352,7 +354,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       if (ownerPreview) {
         await seedOwnerPreview(pg, owner, boutique);
         await seedCrmPreview(pg, owner, boutique, salon);
+        await seedFinancePreview(pg,owner,boutique,salon);
         console.log("Local owner preview: " + base + "/owner/?business=" + boutique + " (owner@example.test, fixture code 123456)");
+        console.log("Local Finance preview: " + base + "/owner/?business=" + boutique + "&view=finance");
       } else {
         await pg.query("insert into queue_private.platform_admins values ($1)", [buyer]);
         await seedAdminHistory(pg,buyer,boutique,alterations);
@@ -381,8 +385,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const [boutique,, salon] = await seedAdminPreview(pg, ownerSession);
       await seedOwnerPreview(pg, owner, boutique);
       await seedCrmPreview(pg, owner, boutique, salon);
+      await seedFinancePreview(pg,owner,boutique,salon);
       await checkOwnerRedesign(browser, base, boutique, salon, staleOwnerSession);
       await checkCrm(browser, base, boutique, salon, pg, buyer, buyerSession);
+      await checkFinance(browser,base,boutique,salon,ownerSession);
+      await checkIncomeDialog(browser,base,boutique,ownerSession);
+      await checkFinanceAccess(pg,boutique,ownerSession,buyerSession);
       await checkOfflineFallback(browser);
       assert.deepEqual(errors, []);
       return;
@@ -495,7 +503,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await menu.click();
     const boutiqueNav = o.getByRole("navigation", { name: "Business navigation" });
     assert.deepEqual(await boutiqueNav.getByRole("link").allTextContents(),
-      ["Dashboard", "Orders", "Customers", "Notifications", "Settings"]);
+      ["Dashboard", "Orders", "Customers", "Finance", "Notifications", "Settings"]);
     assert.equal(await boutiqueNav.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current"), "page");
     await o.keyboard.press("Escape");
     assert.equal(await o.getByRole("link", { name: /Customer website|Register another business/i }).count(), 0);
@@ -651,7 +659,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       .fill("Shorten winter coat sleeves");
     await o.getByLabel("Delivery date").fill("2030-01-10");
     await o.getByLabel("Estimated price").fill("240.75");
-    await o.getByLabel("Advance payment").fill("20.25");
+    await o.getByLabel("Advance payment (₹)",{exact:true}).fill("20.25");
+    await o.getByRole("combobox",{name:/Advance payment method/}).selectOption("cash");
     await o.getByRole("button", { name: "Add item detail" }).click();
     await o.getByLabel("Item type").fill("Garment");
     await o.getByLabel("Details", { exact: true }).fill("Wool coat");
@@ -1176,6 +1185,338 @@ async function seedCrmPreview(pg, owner, boutique, salon) {
     )
     insert into queue_private.crm_queue_links(business_id,token_id,customer_id)
       select $1,visit.id,c.id from visit cross join queue_private.crm_customers c where c.business_id=$1 and c.name='Ira M.'`,[salon]);
+}
+
+async function seedFinancePreview(pg,owner,boutique,salon) {
+  await pg.query(`
+    with fixture(kind,position,label,category,method,amount) as (values
+      ('expense',0,'Fabric and lining','Materials','upi',280000),
+      ('expense',1,'Workshop electricity','Electricity','bank',126500),
+      ('expense',2,'Local courier','Transport','cash',35000),
+      ('expense',3,'Machine service','Maintenance','cash',75000),
+      ('expense',4,'Studio rent','Rent','bank',650000),
+      ('expense',5,'Stitching wages','Worker wages','bank',370000)
+    )
+    insert into queue_private.finance_movements(business_id,kind,amount,method,day,label,category,notes,actor)
+      select $1::uuid,kind,amount,method,(now() at time zone 'Asia/Kolkata')::date-position,label,category,'', $3::uuid from fixture
+      union all select $2::uuid,'expense',35000,'cash',(now() at time zone 'Asia/Kolkata')::date,
+        'Cape laundry and salon supplies','Materials','', $3::uuid`,[boutique,salon,owner]);
+  await pg.query(`
+    insert into queue_private.finance_movements(business_id,kind,amount,method,day,label,notes,actor)
+    select $1,'receipt',(42000+i*3400),'cash',(now() at time zone 'Asia/Kolkata')::date-(i%4),
+      (array['Wash and cut','Hair colouring','Hair trim','Beard trim'])[1+i%4],'',$2
+    from generate_series(0,9) i`,[salon,owner]);
+}
+
+async function checkFinance(browser,base,boutique,salon,ownerSession) {
+  const context=await localContext(browser,{viewport:{width:1440,height:900}});
+  try {
+    await context.addInitScript(session=>localStorage.setItem("sb-127-auth-token",JSON.stringify(session)),ownerSession);
+    const page=await context.newPage();
+    await page.goto(base+"/owner/?business="+boutique+"&view=finance");
+    await page.getByRole("heading",{name:"Income and expenses",exact:true}).waitFor();
+    await page.getByText("Net cash surplus",{exact:true}).waitFor();
+    await page.getByText("Estimated order value",{exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Expense breakdown",exact:true}).waitFor();
+    const reportDownload=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Export report CSV",exact:true}).click();
+    assert.equal((await reportDownload).suggestedFilename(),"qevanta-finance-report.csv");
+    for(const width of [320,390,768,1280,1440,1920]){
+      await page.setViewportSize({width,height:900});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole("button",{name:"Add income",exact:true}).click();
+    let modal=page.getByRole("dialog",{name:"Add income",exact:true});
+    await modal.getByRole("combobox",{name:/Income category/}).selectOption("product_sale");
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("84.43");
+    await modal.getByLabel("Description (optional)").fill("Retail dupatta");
+    await modal.getByRole("button",{name:"Add income",exact:true}).click();
+    const toast=page.locator(".owner-finance-toast").getByText("Transaction saved.",{exact:true});
+    await toast.waitFor();
+    await toast.waitFor({state:"hidden",timeout:7500});
+    await page.getByRole("button",{name:"Add income",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Add income",exact:true});
+    await modal.getByRole("combobox",{name:/Income category/}).selectOption("customer_advance");
+    await modal.getByLabel("Find a customer or order").fill("Meera K.");
+    const orders=modal.getByRole("combobox",{name:"Unpaid order",exact:true});
+    const match=orders.getByRole("option",{name:/Meera K\./}).first();
+    await match.waitFor({state:"attached"});
+    await orders.selectOption(await match.getAttribute("value"));
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("25.10");
+    await modal.getByRole("button",{name:"Add income",exact:true}).click();
+    await modal.waitFor({state:"hidden"});
+    await page.getByRole("button",{name:"Add expense",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Add expense",exact:true});
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("14.50");
+    await modal.getByRole("combobox",{name:/Expense category/}).selectOption("Materials");
+    await modal.getByLabel("Notes (optional)",{exact:true}).fill("Buttons for wedding jacket");
+    await modal.getByRole("button",{name:"Add expense",exact:true}).click();
+    await page.getByText("Transaction saved.",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Transactions",exact:true}).click();
+    let table=page.getByRole("table",{name:"Transactions"});
+    const standalone=table.getByRole("row").filter({hasText:"Retail dupatta"});
+    await standalone.getByText("+₹84.43",{exact:true}).waitFor();
+    assert.equal(await standalone.locator("bdi").getAttribute("data-direction"),"in");
+    const credit=table.getByRole("row").filter({hasText:"Customer advance"}).filter({hasText:"+₹25.10"});
+    await credit.getByRole("button",{name:"Record refund",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Record refund",exact:true});
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("5.05");
+    await modal.getByLabel("Reason",{exact:true}).fill("Return a small excess payment");
+    await modal.getByRole("button",{name:"Record refund",exact:true}).click();
+    const refund=table.getByRole("row").filter({hasText:"Return a small excess payment"});
+    await refund.getByText("-₹5.05",{exact:true}).waitFor();
+    const row=table.getByRole("row").filter({hasText:"Buttons for wedding jacket"});
+    await row.getByText("-₹14.50",{exact:true}).waitFor();
+    assert.equal(await row.locator("bdi").getAttribute("data-direction"),"out");
+    await row.getByRole("button",{name:"Edit expense",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Edit expense",exact:true});
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("17.25");
+    await modal.getByLabel("Reason",{exact:true}).fill("Adjusted supplier receipt");
+    await modal.getByRole("button",{name:"Edit expense",exact:true}).click();
+    const replacement=table.getByRole("row").filter({hasText:"Buttons for wedding jacket"}).filter({hasText:"17.25"});
+    await replacement.getByRole("button",{name:"Reverse expense",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Reverse expense",exact:true});
+    await modal.getByLabel("Reason",{exact:true}).fill("Supplier reimbursed");
+    await modal.getByRole("button",{name:"Reverse expense",exact:true}).click();
+    await table.getByText("Supplier reimbursed",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Outstanding",exact:true}).click();
+    await page.getByRole("button",{name:"By customer",exact:true}).click();
+    const customer=page.getByRole("row").filter({hasText:"Meera K."});
+    await customer.getByRole("button",{name:"View orders",exact:true}).click();
+    await page.getByRole("button",{name:"Record payment",exact:true}).first().click();
+    modal=page.getByRole("dialog",{name:"Record payment",exact:true});
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("25");
+    await modal.getByRole("button",{name:"Record payment",exact:true}).click();
+    await modal.waitFor({state:"hidden"});
+    await page.getByRole("button",{name:"Transactions",exact:true}).click();
+    await page.getByLabel("Search transactions").fill("Order payment");
+    await page.getByRole("button",{name:"Apply filters",exact:true}).click();
+    table=page.getByRole("table",{name:"Transactions"});
+    await table.getByText("Order payment",{exact:true}).waitFor();
+    const download=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Export CSV",exact:true}).click();
+    assert.equal((await download).suggestedFilename(),"qevanta-transactions.csv");
+    await page.goto(base+"/owner/?business="+salon+"&view=finance");
+    await page.getByRole("heading",{name:"Income and expenses",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Add income",exact:true}).click();
+    modal=page.getByRole("dialog",{name:"Add income",exact:true});
+    await modal.getByRole("combobox",{name:/Income category/}).selectOption("service_income");
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("200");
+    await modal.getByLabel("Description (optional)").fill("Haircut with wash");
+    await modal.getByRole("button",{name:"Add income",exact:true}).click();
+    await modal.waitFor({state:"hidden"});
+    assert.equal(await page.getByRole("button",{name:"Outstanding",exact:true}).count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified Finance at six widths, boutique and salon income, order payments, refunds, corrections, signed amounts, temporary notices and CSV.");
+  } finally { await context.close(); }
+}
+
+async function financeFixtureRpc(session,name,body) {
+  const response=await localRequest("http://127.0.0.1:45823/rpc/"+name,{
+    method:"POST",
+    headers:{"Content-Type":"application/json",...(session && {Authorization:"Bearer "+session.access_token})},
+    body:JSON.stringify(body),
+  });
+  return {...response,json:async()=>JSON.parse(await response.text())};
+}
+
+async function checkIncomeDialog(browser,base,boutique,ownerSession) {
+  const run=async(name,args)=>{
+    const response=await financeFixtureRpc(ownerSession,name,args);
+    assert.equal(response.status,200,await response.text());
+    return response.json();
+  };
+  const destination=base+"/owner/?business="+boutique+"&view=finance";
+  const date=(await run("finance_overview",{shop:boutique,period:"today"})).today;
+  const name="Rhea Kapoor";
+  const phone="+919100200341";
+  const ticket=await run("create_service_order",{shop:boutique,request_key:crypto.randomUUID(),details:{
+    name,phone,description:"Ceremony jacket sleeve and lining",date,estimate:30079,advance:5023,advance_method:"cash",crm:{mode:"new"},
+  }});
+  const balanceList=()=>run("finance_list",{shop:boutique,view_name:"orders",filters:{search:name}});
+  const {rows:[stored]}=await balanceList();
+  assert.deepEqual([stored.order_total,stored.received,stored.balance],[30079,5023,25056]);
+  const context=await localContext(browser,{viewport:{width:1440,height:900}});
+  try {
+    await context.addInitScript(session=>localStorage.setItem("sb-127-auth-token",JSON.stringify(session)),ownerSession);
+    const page=await context.newPage();
+    const issues=[];
+    page.on("pageerror",error=>issues.push(error.message));
+    await page.goto(destination);
+    const add=page.getByRole("button",{name:"Add income",exact:true});
+    const modal=page.getByRole("dialog",{name:"Add income",exact:true});
+    const submit=modal.getByRole("button",{name:"Add income",exact:true});
+    async function open(category) {
+      await add.click();
+      await modal.getByRole("combobox",{name:"Income category",exact:true}).selectOption(category);
+    }
+    async function chooseOrder() {
+      assert.equal(await submit.isEnabled(),false);
+      await modal.getByLabel("Find a customer or order").fill("91002 00341");
+      await modal.getByRole("combobox",{name:"Unpaid order",exact:true}).selectOption(ticket);
+      const summary=modal.getByRole("region",{name:"Selected order",exact:true});
+      await summary.getByText(name,{exact:true}).waitFor();
+      await summary.getByText(new RegExp("SO-"+stored.order_no+" ")).waitFor();
+      return summary;
+    }
+    async function totals(received,balance) {
+      const ledger=await run("order_payments",{ticket,owner_view:true});
+      assert.deepEqual([ledger.received,ledger.balance],[received,balance]);
+      const detail=await run("service_order_detail",{shop:boutique,ticket});
+      assert.deepEqual([detail.estimate_paise,detail.balance_paise],[30079,balance]);
+      const crm=await run("crm_read",{shop:boutique,view_name:"profile",target:stored.customer_id});
+      assert.deepEqual(crm.totals,{orders:1,value:30079,received,outstanding:balance});
+      const openOrders=await balanceList();
+      if(balance>0){
+        assert.deepEqual([openOrders.rows[0].received,openOrders.rows[0].balance],[received,balance]);
+      } else assert.equal(openOrders.total,0);
+    }
+    await open("customer_advance");
+    let width=await modal.evaluate(el=>el.getBoundingClientRect().width);
+    assert.ok(width>=520 && width<=600);
+    let summary=await chooseOrder();
+    await summary.getByText("₹300.79",{exact:true}).waitFor();
+    await summary.getByText("₹50.23",{exact:true}).waitFor();
+    await summary.getByText("₹250.56",{exact:true}).waitFor();
+    await summary.getByRole("button",{name:"Change order",exact:true}).click();
+    summary=await chooseOrder();
+    for(const viewport of [320,390,768,1440]){
+      await page.setViewportSize({width:viewport,height:600});
+      const footer=modal.locator(".owner-finance-entry-footer");
+      const before=await footer.boundingBox();
+      await modal.locator(".owner-finance-entry-fields").evaluate(el=>el.scrollTop=el.scrollHeight);
+      const after=await footer.boundingBox();
+      assert.ok(before && after && Math.abs(before.y-after.y)<1 && after.y+after.height<=600);
+      assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+    }
+    await modal.getByLabel("Amount (₹)",{exact:true}).fill("20.01");
+    await submit.click();
+    await modal.waitFor({state:"hidden"});
+    await totals(7024,23055);
+
+    await page.setViewportSize({width:390,height:650});
+    await open("order_payment");
+    await chooseOrder();
+    const amount=modal.getByLabel("Amount (₹)",{exact:true});
+    await amount.fill("999");
+    assert.equal(await amount.evaluate(el=>el.validity.rangeOverflow),true);
+    await submit.click();
+    await totals(7024,23055);
+    await amount.fill("35.35");
+    await modal.getByRole("combobox",{name:"Payment method",exact:true}).selectOption("upi");
+    const reference=modal.getByLabel("UPI bank reference",{exact:true});
+    assert.equal(await reference.evaluate(el=>el.validity.valueMissing),true);
+    await reference.fill("FIXTURE-INCOME-PARTIAL");
+    await submit.click();
+    await modal.waitFor({state:"hidden"});
+    await totals(10559,19520);
+
+    await open("order_payment");
+    await chooseOrder();
+    await amount.fill("1.01");
+    await modal.getByRole("combobox",{name:"Payment method",exact:true}).selectOption("upi");
+    await reference.fill("fixture-income-partial");
+    await submit.click();
+    await modal.getByRole("alert").getByText(/UPI bank reference is already recorded/).waitFor();
+    await modal.getByRole("button",{name:"Cancel",exact:true}).click();
+    await totals(10559,19520);
+
+    await open("remaining_payment");
+    summary=await chooseOrder();
+    await summary.getByText("₹105.59",{exact:true}).waitFor();
+    await summary.getByText("₹195.20",{exact:true}).waitFor();
+    assert.equal(await amount.inputValue(),"195.20");
+    assert.equal(await amount.evaluate(el=>el.readOnly),true);
+    await submit.click();
+    await modal.waitFor({state:"hidden"});
+    await totals(30079,0);
+
+    const standalone=[
+      ["product_sale","84.43","Fixture retail stole","cash"],
+      ["service_income","70.07","Fixture hemming service","upi"],
+      ["other_income","12.10","Fixture fabric offcut","cash"],
+    ];
+    for(const [category,price,label,method] of standalone){
+      await open(category);
+      assert.equal(await modal.getByRole("region",{name:"Selected order",exact:true}).count(),0);
+      await amount.fill(price);
+      await modal.getByLabel("Description (optional)",{exact:true}).fill(label);
+      await modal.getByRole("combobox",{name:"Payment method",exact:true}).selectOption(method);
+      if(method==="upi") await reference.fill("FIXTURE-INCOME-SERVICE");
+      await submit.click();
+      await modal.waitFor({state:"hidden"});
+    }
+    await totals(30079,0);
+    await page.getByRole("button",{name:"Transactions",exact:true}).click();
+    const table=page.getByRole("table",{name:"Transactions",exact:true});
+    for(const [,price,label] of standalone){
+      const row=table.getByRole("row").filter({hasText:label});
+      await row.getByText("+₹"+price,{exact:true}).waitFor();
+      assert.doesNotMatch(await row.innerText(),/SO-\d+/);
+    }
+    await table.getByRole("row").filter({hasText:"Remaining order payment"}).getByText("+₹195.20",{exact:true}).waitFor();
+    const transactions=await run("finance_list",{shop:boutique,view_name:"transactions",filters:{search:name,period:"today"}});
+    assert.equal(transactions.total,4);
+    assert.deepEqual(transactions.rows.map(row=>row.amount).sort((a,b)=>a-b),[2001,3535,5023,19520]);
+    assert.deepEqual(issues,[]);
+    console.log("Verified all six income categories, sticky mobile footer, order and CRM balances, overpayment validation and duplicate UPI rejection.");
+  } finally { await context.close(); }
+}
+
+async function checkFinanceAccess(pg,boutique,ownerSession,buyerSession) {
+  const rpc=financeFixtureRpc;
+  const registration=await rpc(buyerSession,"onboard_business",{request_key:crypto.randomUUID(),details:{
+    name:"Isolated finance fixture",owner_name:"Fixture Buyer",address:"Market Road",category:"Boutique & Tailoring",contact:"9876543210",
+  }});
+  assert.equal(registration.status,200);
+  const isolated=await registration.json();
+  const overview=await rpc(ownerSession,"finance_overview",{shop:boutique,period:"today"});
+  assert.equal(overview.status,200);
+  const {today}=await overview.json();
+  const writeArgs={shop:boutique,request_key:crypto.randomUUID(),details:{
+    action:"receipt",category:"product_sale",date:today,amount:1750,method:"cash",label:"Isolated ledger probe",
+  }};
+  const tenantOrders=await rpc(ownerSession,"finance_list",{shop:boutique,view_name:"orders",filters:{}});
+  const {rows:[order]}=await tenantOrders.json();
+  assert.ok(order?.id);
+  const ownExport=await rpc(ownerSession,"finance_list",{shop:boutique,view_name:"transactions",filters:{period:"today"}});
+  assert.equal(ownExport.status,200);
+  const {cutoff}=await ownExport.json();
+  for(const session of [null,buyerSession]){
+    const requests=[
+      rpc(session,"finance_overview",{shop:boutique,period:"today"}),
+      rpc(session,"finance_list",{shop:boutique,view_name:"transactions",filters:{period:"today",page:1,cutoff}}),
+      rpc(session,"finance_list",{shop:boutique,view_name:"orders",filters:{search:"Meera"}}),
+      rpc(session,"finance_list",{shop:boutique,view_name:"customers",filters:{}}),
+      rpc(session,"finance_record",writeArgs),
+    ];
+    for(const response of await Promise.all(requests)){
+      assert.ok([401,403].includes(response.status),await response.text());
+    }
+  }
+  const forgedOrder=await rpc(buyerSession,"finance_record",{...writeArgs,shop:isolated,details:{
+    ...writeArgs.details,category:"order_payment",order:order.id,
+  }});
+  assert.equal(forgedOrder.status,400);
+  assert.match(await forgedOrder.text(),/Order unavailable/);
+  const modifiedShop=await rpc(ownerSession,"finance_record",{...writeArgs,shop:isolated});
+  assert.equal(modifiedShop.status,403);
+  const privateTable=await localRequest("http://127.0.0.1:45823/finance_movements",{
+    headers:{Authorization:"Bearer "+buyerSession.access_token,"Accept-Profile":"queue_private"},
+  });
+  assert.equal(privateTable.status,406);
+  const authorized=await rpc(buyerSession,"finance_record",{...writeArgs,shop:isolated});
+  assert.equal(authorized.status,200);
+  await pg.query("update queue_private.subscriptions set suspended=true where business_id=$1",[isolated]);
+  for(const response of await Promise.all([
+    rpc(buyerSession,"finance_overview",{shop:isolated,period:"today"}),
+    rpc(buyerSession,"finance_list",{shop:isolated,view_name:"transactions",filters:{period:"today",page:1,cutoff}}),
+    rpc(buyerSession,"finance_record",{...writeArgs,shop:isolated,request_key:crypto.randomUUID()}),
+  ])) assert.equal(response.status,403);
+  const {rows:[counts]}=await pg.query("select count(*)::int total from queue_private.finance_movements where label='Isolated ledger probe'");
+  assert.equal(counts.total,1);
+  console.log("Verified direct Finance API authorization, modified tenant and order IDs, exports, anonymous access and suspension.");
 }
 
 async function checkCrm(browser,base,boutique,salon,pg,buyer,buyerSession) {
@@ -1746,7 +2087,7 @@ async function checkWorkspace(ownerPage, customerPage, base, tick, pg, adminId) 
   const salonMenu = ownerPage.getByRole("button", { name: "Menu", exact: true });
   await salonMenu.click();
   assert.deepEqual(await ownerPage.getByRole("navigation", { name: "Business navigation" })
-    .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Customers", "Notifications", "Settings"]);
+    .getByRole("link").allTextContents(), ["Dashboard", "Live Queue", "Token History", "Services", "Customers", "Finance", "Notifications", "Settings"]);
   await ownerPage.keyboard.press("Escape");
   await clickBusinessNav(ownerPage, "Settings");
   await ownerPage.getByText("Business plan",{exact:true}).click();

@@ -13,19 +13,21 @@ function formatDay(value: string) {
   return dateLabel.format(new Date(value + "T12:00:00Z"));
 }
 
-export function OwnerTrend<T extends Day>({ title, description, data, series, compact = false }: {
+export function OwnerTrend<T extends Day>({ title, description, data, series, compact = false, formatValue = String, valuesLabel = "View daily values" }: {
   title: string;
   description?: string;
   data: T[];
   series: readonly Series<T>[];
   compact?: boolean;
+  formatValue?: (value: number) => string;
+  valuesLabel?: string;
 }) {
   const titleId = useId();
   const max = Math.max(0, ...data.flatMap(day => series.map(line => line.value(day))));
   const ceiling = Math.max(4, Math.ceil(max / 4) * 4);
   const height = compact ? 86 : 130;
   const bottom = height + 10;
-  const start = Math.max(38, String(ceiling).length * 13 + 10);
+  const start = Math.max(38, formatValue(ceiling).length * 13 + 10);
   const chartWidth = 586 - start;
   const dayWidth = chartWidth / Math.max(1, data.length);
   const step = Math.max(1, Math.ceil(data.length / 6));
@@ -42,7 +44,7 @@ export function OwnerTrend<T extends Day>({ title, description, data, series, co
           const y = bottom - i * height / 4;
           return <g key={i}>
             <line x1={start} y1={y} x2={start + chartWidth} y2={y} />
-            <text x={start - 6} y={y + 4} textAnchor="end">{i * ceiling / 4}</text>
+            <text x={start - 6} y={y + 4} textAnchor="end">{formatValue(i * ceiling / 4)}</text>
           </g>;
         })}
         {data.map((day, i) => {
@@ -56,7 +58,7 @@ export function OwnerTrend<T extends Day>({ title, description, data, series, co
               return value > 0 && <rect key={line.label} data-tone={line.tone}
                 x={center + barWidth * (index - series.length / 2)}
                 y={bottom - barHeight} width={Math.max(.8, barWidth - .8)} height={barHeight} rx={Math.min(2, barWidth / 3)}>
-                <title>{formatDay(day.date)} · {line.label} {value}</title>
+                <title>{formatDay(day.date)} · {line.label} {formatValue(value)}</title>
               </rect>;
             })}
             {showLabel && <text data-intermediate={i !== 0 && i !== data.length - 1 ? true : undefined}
@@ -66,12 +68,12 @@ export function OwnerTrend<T extends Day>({ title, description, data, series, co
         })}
       </svg>
       <details className="owner-chart-values">
-        <summary>View daily values</summary>
+        <summary>{valuesLabel}</summary>
         <table>
           <caption className="sr-only">{title}</caption>
           <thead><tr><th scope="col">Date</th>{series.map(line => <th scope="col" key={line.label}>{line.label}</th>)}</tr></thead>
           <tbody>{data.map(day => <tr key={day.date}><th scope="row">{formatDay(day.date)}</th>
-            {series.map(line => <td key={line.label}>{line.value(day)}</td>)}
+            {series.map(line => <td key={line.label}>{formatValue(line.value(day))}</td>)}
           </tr>)}</tbody>
         </table>
       </details>
